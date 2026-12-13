@@ -395,6 +395,21 @@ def test_team_facts_leaves_out_what_is_unknown():
     assert T._ord(11) == "11th" and T._ord(22) == "22nd" and T._ord(113) == "113th" and T._ord(3) == "3rd"
 
 
+def test_team_facts_includes_defense_summary():
+    doc = {"summary": {"defense": {"def_s_per_match": 18.4, "main_type": "crossing",
+                                   "matches_defending": 5, "blocks": 7, "block_delay_s": 1.6}},
+           "ranks": {"def_s_per_match": 2}, "n_ranked": 50}
+    facts = {f["key"]: f["text"] for f in T.team_facts(doc)}
+    assert "18.4 s of labelled defense per match (2nd of 50 teams)" in facts["defense"]
+    assert "7 blocked opponent crossings" in facts["defense"]
+
+    recv_doc = {"summary": {"defense": {"def_s_per_match": 0.5, "defended_s_per_match": 14.2,
+                                        "cross_delay_s": 1.8}},
+                "ranks": {}, "n_ranked": 50}
+    rfacts = {f["key"]: f["text"] for f in T.team_facts(recv_doc)}
+    assert "Draws heavy defense: about 14.2 s/match received" in rfacts["defense"]
+
+
 # ------------------------------------------------------------------ team index
 def _event(key, name, date):
     return {"event_key": key, "name": name, "year": 2026, "start_date": date, "end_date": date}

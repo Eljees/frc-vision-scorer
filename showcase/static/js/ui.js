@@ -46,9 +46,15 @@ export function fmtUnit(v, unit) {
   if (unit === '%') return pct(v);
   if (unit === 'm/s') return `${num(v, 2)} m/s`;
   if (unit === 'balls/s') return `${num(v, v >= 10 ? 0 : 1)}/s`;
+  if (unit === 's/match' || unit === 's') return `${num(v, 1)} s`;
   if (unit === 'pts') return num(v, 0);
   if (unit === 'balls') return num(v, 0);
   return num(v, Math.abs(v) < 10 ? 2 : 1);
+}
+
+export function fmtSignedSec(v) {
+  if (!isNum(v)) return '–';
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v), 1)} s`;
 }
 
 export function fmtDateRange(a, b) {
@@ -118,7 +124,11 @@ export function eventHref(ev) { return `/events/${encodeURIComponent(ev)}`; }
 
 // JSON downloads: the server sends these as attachments (showcase/app.py /download/...).
 export function matchDownloadHref(ev, mk) { return `/download/events/${encodeURIComponent(ev)}/matches/${encodeURIComponent(mk)}.json`; }
-export function eventDownloadHref(ev) { return `/download/events/${encodeURIComponent(ev)}.json`; }
+export function eventDownloadHref(ev, sections = null) {
+  const base = `/download/events/${encodeURIComponent(ev)}.json`;
+  if (!Array.isArray(sections) || !sections.length) return base;
+  return `${base}?sections=${sections.map(encodeURIComponent).join(',')}`;
+}
 export const DATA_FORMAT_URL = 'https://github.com/Paradox2102/frc-vision-scorer/blob/main/showcase/DATA.md';
 
 /** Download button + "Data format" link, with an optional muted note under them. */
@@ -128,6 +138,46 @@ export function downloadRow(href, label, note = null) {
     h('a.download-format', { href: DATA_FORMAT_URL, target: '_blank', rel: 'noopener' },
       'Data format', h('span.sr-only', ' (opens in a new tab)')),
     note ? h('p.download-note', note) : null);
+}
+
+// ---- defense types
+export const DEFENSE_TYPE_NAME = {
+  crossing: 'Crossing',
+  zone: 'Zone',
+  neutral: 'Neutral',
+  mixed: 'Mixed',
+};
+export function defenseTag(value) {
+  const name = DEFENSE_TYPE_NAME[value];
+  return name ? h(`span.tag.tag-def-${value}`, name) : h('span.arch-none', '–');
+}
+
+// ---- announcer notes
+export const ANNOUNCER_TYPE = {
+  dead: 'Dead',
+  stuck: 'Stuck',
+  broken: 'Broken',
+  tipped: 'Tipped',
+  defense_played: 'Defense',
+  defended: 'Defended',
+  penalty: 'Penalty',
+  other: 'Note',
+};
+export const ANNOUNCER_ISSUES = ['dead', 'stuck', 'broken', 'tipped'];
+export function announcerTag(type) {
+  const key = Object.hasOwn(ANNOUNCER_TYPE, type) ? type : 'other';
+  return h(`span.tag.tag-an-${key}`, ANNOUNCER_TYPE[key]);
+}
+export function fmtAnnouncerWhen(n) {
+  if (!n) return '';
+  if (isNum(n.t_match)) {
+    const p = n.period === 'auto' ? 'Auto' : n.period === 'teleop' ? 'Teleop' : '';
+    return `${p ? `${p} ` : ''}T+${num(n.t_match, 0)} s`;
+  }
+  if (n.period === 'pre') return 'Pre-match';
+  if (n.period === 'between') return 'Auto–Teleop';
+  if (n.period === 'post') return 'Post-match';
+  return isNum(n.t_video) ? fmtClock(n.t_video) : '';
 }
 
 // ---- robot archetypes (event.json teams[].archetype)

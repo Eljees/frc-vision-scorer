@@ -757,3 +757,88 @@ def test_archetype_summary_counts_the_published_rows():
     assert P.archetype_summary(None, teams) is None
     assert P.archetype_summary({"height_calibration": {}}, teams)["height_estimate"] is None
 
+
+# ------------------------------------------------------------------ defense & announcer
+def test_defense_and_announcer_builders():
+    dt_env = {
+        "teams": {
+            "254": {
+                "n_counted": 10, "low_data": False, "def_s_per_match": 18.44,
+                "main_type": "crossing", "crossing_s_per_match": 12.1, "zone_s_per_match": 4.2,
+                "neutral_s_per_match": 2.1, "hold_s_per_match": 3.0, "def_share": 0.132,
+                "matches_defending": 6, "blocks": 9, "block_delay_s": 1.45, "block_stall_rate": 0.222,
+                "defended_s_per_match": 5.5, "defended_crossing_s_per_match": 3.0,
+                "defended_zone_s_per_match": 2.0, "defended_neutral_s_per_match": 0.5,
+                "held_s_per_match": 0.4, "cross_clean_n": 12, "cross_blocked_n": 4,
+                "cross_clean_s": 1.6, "cross_blocked_s": 2.9, "cross_delay_s": 1.3,
+                "matches": [
+                    {"match_key": "e_qm1", "alliance": "red", "station": 1, "counted": True,
+                     "def_s": 20.0, "crossing_s": 14.0, "zone_s": 4.0, "neutral_s": 2.0,
+                     "hold_s": 3.0, "defended_s": 2.0, "held_s": 0.0,
+                     "targets": {"1678": 14.0}, "defended_by": {"1678": 2.0},
+                     "episodes": [{"role": "gave", "type": "crossing", "team": 1678, "s": 14.0}],
+                     "crossings": [{"t0": 30.0, "dur": 1.5, "outcome": "success"}]},
+                ],
+            },
+        },
+        "event_summary": {
+            "robot_matches": 60, "defending_robot_matches": 12,
+            "seconds_by_type": {"crossing": 200.0, "zone": 100.0, "neutral": 50.0, "hold": 40.0},
+            "crossing": {"clean_n": 100, "blocked_n": 20, "clean_median_s": 1.6,
+                         "blocked_median_s": 3.0, "paired_delay_s": 1.4, "paired_teams": 8},
+            "zones": {"alliance_zone_x": 4.62, "barrier_far_x": 5.93},
+            "clock": {"auto_s": 20, "teleop_s": 140},
+            "where": {"cell_m": 0.5, "field_m": [16.54, 8.07], "defender": {}, "target": {}},
+            "excluded": [{"match_key": "e_qm1", "team": 9999, "reason": "died on field"}],
+        },
+    }
+    an_env = {
+        "teams": {
+            "254": {
+                "n_counted": 1, "n_matches": 1, "issues": 1, "dead": 0, "stuck": 1,
+                "broken": 0, "tipped": 0, "matches_with_issue": 1, "defense_played": 1,
+                "defended": 0, "penalty": 0, "other": 1, "n_mentions": 3,
+                "notes": [
+                    {"match_key": "e_qm1", "t_video": 82.0, "t_match": 55.2, "period": "teleop",
+                     "type": "stuck", "quote": "254 high-centered on the bump",
+                     "youtube_url": "https://www.youtube.com/watch?v=abc&t=77s"},
+                    {"match_key": "e_qm1", "t_video": 95.0, "t_match": 68.2, "period": "teleop",
+                     "type": "defense_played", "quote": "254 locking down 1678",
+                     "youtube_url": "https://www.youtube.com/watch?v=abc&t=90s"},
+                    {"match_key": "e_qm1", "t_video": 40.0, "t_match": 13.2, "period": "auto",
+                     "type": "other", "quote": "254 scores in auto",
+                     "youtube_url": "https://www.youtube.com/watch?v=abc&t=35s"},
+                ],
+            },
+        },
+        "event_summary": {"n_matches": 1, "n_matches_heard": 1, "n_events": 3,
+                          "by_type": {"dead": 0, "stuck": 1, "broken": 0, "tipped": 0,
+                                      "defense_played": 1, "defended": 0, "penalty": 0, "other": 1}},
+    }
+    envs = {**_envs(), "defense_types": dt_env, "announcer": an_env}
+    mds = [_md("e_qm1", "qm", 1, 1, [254, 9999, 3], [1678, 5, 6])]
+    ev = P.build_event("e", 2026, {}, mds, envs, {})
+    assert ev["defense"]["defending_robot_matches"] == 12
+    assert ev["defense"]["excluded"] == [{"match_key": "e_qm1", "label": "Qual 1",
+                                          "team_number": 9999, "reason": "died on field"}]
+    assert ev["announcer"]["n_matches_heard"] == 1
+    assert len(ev["announcer"]["issues"]) == 1 and ev["announcer"]["issues"][0]["type"] == "stuck"
+    t254 = next(t for t in ev["teams"] if t["team_number"] == 254)
+    assert t254["def_s_per_match"] == 18.44
+    assert t254["defense"]["main_type"] == "crossing" and t254["defense"]["blocks"] == 9
+    assert t254["announcer"]["issues"] == 1 and t254["announcer"]["defense_played"] == 1
+    assert any(b["key"] == "def_s_per_match" for b in ev["leaders"])
+
+    ranks, n_ranked = P.build_ranks(ev["teams"], envs)
+    tdoc = P.build_team("e", 2026, 254, ev, envs, ranks, n_ranked)
+    assert tdoc["matches"][0]["def_s"] == 20.0
+    assert tdoc["defense"]["matches"][0]["targets"] == {"1678": 14.0}
+    assert [n["type"] for n in tdoc["announcer"]["notes"]] == ["other", "stuck", "defense_played"]
+    assert any(f["key"] == "defense" for f in tdoc["facts"])
+
+    by_mk = P.announcer_by_match(an_env)
+    assert [n["t_video"] for n in by_mk["e_qm1"]] == [40.0, 82.0, 95.0]
+    mds[0].year = 2026
+    mdoc = P.build_match("e", mds[0], None, [], None, None, False, announcer_notes=by_mk["e_qm1"])
+    assert len(mdoc["announcer"]) == 3
+

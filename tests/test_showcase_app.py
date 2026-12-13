@@ -381,3 +381,112 @@ def test_event_export_s3_style_backend(monkeypatch, tmp_path):
     m = c.get(MATCH_DL)
     assert m.status_code == 200 and m.json() == EV_MATCHES["2026tst_qm2"]
     assert c.get("/download/events/2026tst/matches/2026tst_qm9.json").status_code == 404
+
+
+# ----------------------------------------------------------------- sectioned exports
+RICH_EV = {
+    "schema": "parallax.showcase.event", "version": 1, "event_key": "2026sec", "name": "Sections",
+    "year": 2026, "stats": {"n_matches": 1, "n_teams": 1},
+    "matches": [{"match_key": "2026sec_qm1", "label": "Qual 1"}],
+    "leaders": [{"key": "def_s_per_match", "top": [{"team_number": 254, "value": 12.0}]}],
+    "maps": {"shoot_cells": [[1, 2, 1.0]], "pass_cells": []},
+    "archetypes": {"height_class": {"trench": 1, "bump": 0, "unknown": 0}},
+    "defense": {"robot_matches": 6, "defending_robot_matches": 2},
+    "announcer": {"n_matches_heard": 1, "issues": [{"team_number": 254, "type": "stuck"}]},
+    "teams": [{"team_number": 254, "n_matches": 1, "points_per_match": 100.0,
+               "def_s_per_match": 12.0, "opp_side_frac": 0.2,
+               "archetype": {"height_class": "trench"},
+               "defense": {"def_s_per_match": 12.0, "main_type": "crossing"},
+               "announcer": {"issues": 1, "stuck": 1}}],
+}
+RICH_TEAM = {
+    "schema": "parallax.showcase.team", "version": 1, "event_key": "2026sec", "team_number": 254,
+    "summary": RICH_EV["teams"][0], "ranks": {"points_per_match": 1}, "n_ranked": 1,
+    "matches": [{"match_key": "2026sec_qm1", "points": 100.0}],
+    "auto": {"paths": [{"match_key": "2026sec_qm1", "points": [[0, 1, 2]]}]},
+    "heat": {"buckets": {"active": [[1, 2, 5.0]]}},
+    "shooting": {"shoot_cells": [[1, 2, 1.0]]},
+    "defense": {"matches": [{"match_key": "2026sec_qm1", "def_s": 12.0}]},
+    "announcer": {"n_counted": 1, "notes": [{"match_key": "2026sec_qm1", "type": "stuck"}]},
+    "facts": [{"key": "build", "text": "low"}], "photos": [], "highlights": [],
+}
+RICH_MATCH = {
+    "schema": "parallax.showcase.match", "version": 1, "event_key": "2026sec",
+    "match_key": "2026sec_qm1", "label": "Qual 1",
+    "alliances": {"red": [254], "blue": [1678]},
+    "robots": [{"team_number": 254, "frame": [1, 2], "x": [1.0, 2.0], "y": [3.0, 4.0]}],
+    "shots": [{"team_number": 254, "kind": "shot", "balls": 5}],
+    "announcer": [{"team_number": 254, "type": "stuck"}],
+}
+
+
+def _rich_client(tmp_path, monkeypatch):
+    for k in ("AWS_S3_BUCKET_NAME", "S3_BUCKET"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SHOWCASE_DATA_DIR", str(tmp_path / "data"))
+    st = LocalStorage(tmp_path / "data")
+    st.put_bytes("site/events/2026sec/event.json", json.dumps(RICH_EV).encode())
+    st.put_bytes("site/events/2026sec/teams/254.json", json.dumps(RICH_TEAM).encode())
+    st.put_bytes("site/events/2026sec/matches/2026sec_qm1.json", json.dumps(RICH_MATCH).encode())
+    return TestClient(create_app(config.load(), st, tmp_path)), st
+
+
+def test_event_export_sections_filter_and_filenames(tmp_path, monkeypatch):
+    c, st = _rich_client(tmp_path, monkeypatch)
+    reads = []
+    orig = st.get_bytes
+    monkeypatch.setattr(st, "get_bytes", lambda k: (reads.append(k), orig(k))[1])
+
+    # archetypes alone: only reads event.json (no team or match files!)
+    r = c.get("/download/events/2026sec.json?sections=archetypes")
+    assert r.status_code == 200
+    assert r.headers["content-disposition"] == 'attachment; filename="parallax_2026sec_archetypes.json"'
+    doc = r.json()
+    assert doc["sections"] == ["archetypes"]
+    assert doc["event"]["archetypes"] == RICH_EV["archetypes"]
+    assert doc["event"]["teams"] == [{"team_number": 254, "n_matches": 1, "archetype": {"height_class": "trench"}}]
+    assert "teams" not in doc and "matches" not in doc
+    assert "defense" not in doc["event"] and "announcer" not in doc["event"]
+    assert reads == ["site/events/2026sec/event.json"]
+
+    # defense + announcer: reads event + team, never matches; order-invariant ETag & cache
+    reads.clear()
+    r1 = c.get("/download/events/2026sec.json?sections=announcer,defense")
+    assert r1.status_code == 200
+    assert r1.headers["content-disposition"] == 'attachment; filename="parallax_2026sec_defense-announcer.json"'
+    d1 = r1.json()
+    assert d1["sections"] == ["defense", "announcer"]
+    assert d1["event"]["defense"] == RICH_EV["defense"]
+    assert d1["event"]["announcer"] == RICH_EV["announcer"]
+    assert "maps" not in d1["event"] and "archetypes" not in d1["event"]
+    assert d1["teams"][0]["defense"] == RICH_TEAM["defense"]
+    assert d1["teams"][0]["announcer"] == RICH_TEAM["announcer"]
+    assert "auto" not in d1["teams"][0] and "shooting" not in d1["teams"][0]
+    assert "matches" not in d1
+    assert not any("/matches/" in k for k in reads)
+
+    r2 = c.get("/download/events/2026sec.json?sections=defense&sections=announcer")
+    assert r2.headers["etag"] == r1.headers["etag"] and r2.json() == d1
+
+    # shooting without matches: includes match shots, omits heavy robot paths
+    rs = c.get("/download/events/2026sec.json?sections=shooting")
+    ds = rs.json()
+    assert ds["matches"] == [{"schema": "parallax.showcase.match", "version": 1,
+                              "event_key": "2026sec", "match_key": "2026sec_qm1",
+                              "label": "Qual 1", "alliances": {"red": [254], "blue": [1678]},
+                              "shots": RICH_MATCH["shots"]}]
+    assert "robots" not in ds["matches"][0]
+
+    # > 3 sections uses _selected filename
+    rm = c.get("/download/events/2026sec.json?sections=summary,defense,announcer,archetypes")
+    assert rm.headers["content-disposition"] == 'attachment; filename="parallax_2026sec_selected.json"'
+
+    # "all" or every section == full export
+    full = c.get("/download/events/2026sec.json")
+    assert c.get("/download/events/2026sec.json?sections=all").headers["etag"] == full.headers["etag"]
+    all8 = ",".join(["summary", "shooting", "auto", "heatmaps", "defense", "announcer", "archetypes", "matches"])
+    assert c.get(f"/download/events/2026sec.json?sections={all8}").headers["etag"] == full.headers["etag"]
+
+    # unknown section -> 400
+    bad = c.get("/download/events/2026sec.json?sections=defense,bogus")
+    assert bad.status_code == 400 and "bogus" in bad.json()["error"]

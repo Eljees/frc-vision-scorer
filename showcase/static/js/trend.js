@@ -8,6 +8,7 @@ export const TREND_METRICS = [
   ['shots', 'Shots', 0],
   ['avg_speed_mps', 'Average speed (m/s)', 2],
   ['cycles', 'Cycles', 0],
+  ['def_s', 'Defense (s)', 1],
 ];
 
 /** "FIRST California Southern State Championship presented by Qualcomm" -> "California Southern State Championship". */

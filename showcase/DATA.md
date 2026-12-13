@@ -27,8 +27,8 @@ GET /data/<path>    ->  site/<path>     (JSON and the field image; cached, ETag)
 GET /media/<path>   ->  media/<path>    (local: file with Range; S3: 302 to a presigned URL)
 GET /download/events/<event>/matches/<match_key>.json
                     ->  site/events/<event>/matches/<match_key>.json, as an attachment
-GET /download/events/<event>.json
-                    ->  the whole event in one file (see "Downloads")
+GET /download/events/<event>.json[?sections=...]
+                    ->  the whole event (or selected scouting sections) in one file (see "Downloads")
 ```
 
 So the frontend fetches `/data/index.json`, `/data/events/2026cur/event.json`,
@@ -125,9 +125,37 @@ and falls back to the first event's `featured_match` when it is null or its even
     "trench_clearance_in": 22.25,
     "heights_measured": true,                // false: classes come from paths only
     "height_estimate": {"team_number": 3128, "inches": 29.0}   // the estimate behind the ranges, or null
+  },
+  "defense": {                               // 2026 defense_types summary; null when the metric did not run
+    "robot_matches": 795, "defending_robot_matches": 99,
+    "seconds_by_type": {"crossing": 1488.7, "zone": 1273.4, "neutral": 560.7, "hold": 317.2},
+    "crossing": {"clean_n": 1688, "blocked_n": 277, "clean_median_s": 1.6, "blocked_median_s": 3.15,
+                 "stuck_clean": 0.008, "stuck_blocked": 0.032, "paired_delay_s": 1.38, "paired_teams": 40},
+    "zones": {"alliance_zone_x": 4.62, "barrier_far_x": 5.93},
+    "where": {"cell_m": 0.5, "field_m": [16.541, 8.069], "defender": {}, "target": {}},
+    "excluded": [{"match_key": "2026cur_qm98", "label": "Qual 98", "team_number": 11304, "reason": "..."}]
+  },
+  "announcer": {                             // webcast commentary summary + issue callouts; null when none heard
+    "n_matches": 136, "n_matches_heard": 136, "n_events": 1053,
+    "by_type": {"dead": 17, "stuck": 127, "broken": 16, "tipped": 2,
+                "defense_played": 134, "defended": 92, "penalty": 2, "other": 663},
+    "issues": [{"team_number": 11304, "match_key": "2026cur_qm98", "label": "Qual 98",
+                "t_video": 75.2, "t_match": 48.1, "period": "teleop", "type": "dead",
+                "quote": "...", "youtube_url": "https://www.youtube.com/watch?v=...&t=70s"}]
   }
 }
 ```
+
+Each `teams[]` row also carries:
+* `def_s_per_match`: labelled defense seconds per counted match (with a `"Defense played"` board in `leaders[]`).
+* `defense`: per-team `defense_types` stats (`n_counted`, `low_data`, `def_s_per_match`, `main_type`, `crossing_s_per_match`, `zone_s_per_match`, `neutral_s_per_match`, `hold_s_per_match`, `def_share`, `matches_defending`, `blocks`, `block_delay_s`, `block_stall_rate`, `defended_s_per_match`, `defended_crossing_s_per_match`, `defended_zone_s_per_match`, `defended_neutral_s_per_match`, `held_s_per_match`, `cross_clean_n`, `cross_blocked_n`, `cross_clean_s`, `cross_blocked_s`, `cross_delay_s`, `opp_side_frac`, `opp_side_s_per_match`, `matches_long`), or `null`.
+* `announcer`: per-team mention counts (`n_counted`, `n_matches`, `issues`, `dead`, `stuck`, `broken`, `tipped`, `matches_with_issue`, `defense_played`, `defended`, `penalty`, `other`, `n_mentions`), or `null`.
+
+Each team file (`site/events/<event>/teams/<team>.json`) adds:
+* `defense`: `{"perspective": "alliance", "zones", "clock", "matches": [...]}` with per-match defense episodes and crossings home (or `null`).
+* `announcer`: `{"n_counted", "n_matches", "notes": [...]}` with all matched announcer callouts for that team (or `null`).
+
+Each match file (`site/events/<event>/matches/<match_key>.json`) adds `announcer`: list of matched announcer callouts for that match (`team_number`, `t_video`, `t_match`, `period`, `type`, `quote`, `youtube_url`), omitted when the match has no transcript.
 
 Archetypes come from the tracking alone: `height_class` from which way a robot
 crosses between zones (under the trench or over the bump) and, when it rarely
@@ -396,6 +424,24 @@ the server on request from the published files of that event:
   "matches": [ /* site/events/<event>/matches/<match_key>.json, in event.matches[] order */ ]
 }
 ```
+
+Pass `?sections=...` (a comma-separated list, or repeated query parameter) to
+download only specific scouting sections instead of the whole event:
+
+* `summary` — event stats, match schedule, leader boards, per-team summary stats, ranks, facts, photos & highlight links
+* `shooting` — event shot/pass maps, per-team shooting heatmaps & distance histograms, and per-match `shots` volleys (without full robot paths unless `matches` is also selected)
+* `auto` — each team's clustered auto routines and trajectories
+* `heatmaps` — each team's phase-bucketed field heatmaps
+* `defense` — event-level defense summary, crossing impact, where-map, exclusions, per-team defense stats & per-match episodes/crossings
+* `announcer` — event-level announcer summary & issue callouts, per-team counts and full quote lists
+* `archetypes` — event-level archetype summary & per-team height/shooter archetypes
+* `matches` — full per-match tracking files (lineups, phases, video metadata, frame-by-frame robot paths)
+
+A section-filtered response adds `"sections": [...]` (canonical order), includes
+only the requested blocks, and uses `parallax_<event>_<sections>.json` (or
+`parallax_<event>_selected.json` for more than 3 sections). Omitting `sections`
+or passing `sections=all` (or all 8 sections) returns the full event export; an
+unknown section name returns HTTP 400.
 
 Team files carry their `facts`, `photos` and `highlights` (media references, not
 the media). The team and match lists come from `event.json` itself; a listed file that is

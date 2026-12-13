@@ -54,10 +54,34 @@ DATA_CACHE_CONTROL = "public, max-age=60"
 MEDIA_CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
 MEDIA_CACHE_UNVERSIONED = "public, max-age=300"
 GZIP_MIN_BYTES = 512
-# Event export (/download/events/<event>.json). The wrapper points at the
-# contract so a downloaded file explains itself.
+# Event export (/download/events/<event>.json[?sections=...]). The wrapper points
+# at the contract so a downloaded file explains itself.
 EXPORT_SCHEMA = "parallax.showcase.event_export"
 EXPORT_CONTRACT = "https://github.com/Paradox2102/frc-vision-scorer/blob/main/showcase/DATA.md"
+EXPORT_SECTIONS = (
+    "summary",
+    "shooting",
+    "auto",
+    "heatmaps",
+    "defense",
+    "announcer",
+    "archetypes",
+    "matches",
+)
+_EVENT_BASE_KEYS = (
+    "schema", "version", "event_key", "name", "year", "city",
+    "start_date", "end_date", "generated_at", "field", "stats",
+)
+_TEAM_ROW_SUMMARY_KEYS = (
+    "team_number", "n_matches", "coverage", "avg_speed_mps", "max_sustained_mps",
+    "moving_frac", "cycles_per_min", "def_s_per_match", "opp_side_frac",
+    "points_per_match", "shots_per_match", "peak_fire_rate_bps", "role_profile",
+    "intake_balls_per_match", "low_data",
+)
+_TEAM_ROW_SHOOTING_KEYS = (
+    "points_per_match", "shots_per_match", "peak_fire_rate_bps",
+    "role_profile", "intake_balls_per_match",
+)
 # An event is ~200 small bucket GETs: a few at a time keeps one export quick
 # without letting one visitor open dozens of bucket connections.
 EXPORT_WORKERS = 8
@@ -170,6 +194,111 @@ def parse_json(body: Optional[bytes]):
         return json.loads(body)
     except (ValueError, UnicodeDecodeError):
         return None
+
+
+def parse_export_sections(raw_values: list) -> Optional[tuple]:
+    """Parse ``?sections=...`` values into a canonical tuple of section names,
+    or None for the full event export (empty, omitted, ``all``, or every section).
+    Raises ValueError naming any unknown section."""
+    tokens = []
+    for raw in raw_values or ():
+        for part in str(raw).split(","):
+            tok = part.strip().lower()
+            if tok:
+                tokens.append(tok)
+    if not tokens:
+        return None
+    valid = set(EXPORT_SECTIONS) | {"all"}
+    bad = list(dict.fromkeys(t for t in tokens if t not in valid))
+    if bad:
+        raise ValueError(f"unknown section(s): {', '.join(bad)}; valid: {', '.join(EXPORT_SECTIONS)}")
+    if "all" in tokens:
+        return None
+    selected = tuple(s for s in EXPORT_SECTIONS if s in tokens)
+    return None if selected == EXPORT_SECTIONS else selected
+
+
+def export_attachment_name(event_key: str, sections: Optional[tuple]) -> str:
+    if not sections:
+        return event_key
+    suffix = "-".join(sections) if len(sections) <= 3 else "selected"
+    return f"{event_key}_{suffix}"
+
+
+def _filter_team_summary(row: dict, sel: set) -> dict:
+    out = {}
+    for k in ("team_number", "n_matches"):
+        if k in row:
+            out[k] = row[k]
+    if "summary" in sel:
+        for k in _TEAM_ROW_SUMMARY_KEYS:
+            if k in row:
+                out[k] = row[k]
+    if "shooting" in sel:
+        for k in _TEAM_ROW_SHOOTING_KEYS:
+            if k in row:
+                out[k] = row[k]
+    if "defense" in sel:
+        for k in ("def_s_per_match", "opp_side_frac", "defense"):
+            if k in row:
+                out[k] = row[k]
+    if "announcer" in sel and "announcer" in row:
+        out["announcer"] = row["announcer"]
+    if "archetypes" in sel and "archetype" in row:
+        out["archetype"] = row["archetype"]
+    return out
+
+
+def _filter_event_doc(event: dict, sel: set) -> dict:
+    out = {k: event[k] for k in _EVENT_BASE_KEYS if k in event}
+    if ("summary" in sel or "matches" in sel) and "matches" in event:
+        out["matches"] = event["matches"]
+    if "summary" in sel and "leaders" in event:
+        out["leaders"] = event["leaders"]
+    if "shooting" in sel and "maps" in event:
+        out["maps"] = event["maps"]
+    if "archetypes" in sel and "archetypes" in event:
+        out["archetypes"] = event["archetypes"]
+    if "defense" in sel and "defense" in event:
+        out["defense"] = event["defense"]
+    if "announcer" in sel and "announcer" in event:
+        out["announcer"] = event["announcer"]
+    if isinstance(event.get("teams"), list) and (sel - {"matches"}):
+        out["teams"] = [_filter_team_summary(r, sel) if isinstance(r, dict) else r
+                        for r in event["teams"]]
+    return out
+
+
+def _filter_team_doc(tdoc: dict, sel: set) -> dict:
+    out = {k: tdoc[k] for k in ("schema", "version", "event_key", "team_number", "generated_at")
+           if k in tdoc}
+    if isinstance(tdoc.get("summary"), dict):
+        out["summary"] = _filter_team_summary(tdoc["summary"], sel)
+    if "summary" in sel:
+        for k in ("ranks", "n_ranked", "matches", "facts", "photos", "highlights"):
+            if k in tdoc:
+                out[k] = tdoc[k]
+    if "auto" in sel and "auto" in tdoc:
+        out["auto"] = tdoc["auto"]
+    if "heatmaps" in sel and "heat" in tdoc:
+        out["heat"] = tdoc["heat"]
+    if "shooting" in sel and "shooting" in tdoc:
+        out["shooting"] = tdoc["shooting"]
+    if "defense" in sel and "defense" in tdoc:
+        out["defense"] = tdoc["defense"]
+    if "announcer" in sel and "announcer" in tdoc:
+        out["announcer"] = tdoc["announcer"]
+    return out
+
+
+def _filter_match_doc(mdoc: dict, sel: set) -> dict:
+    if "matches" in sel:
+        return mdoc
+    out = {k: mdoc[k] for k in ("schema", "version", "event_key", "match_key", "label",
+                                "generated_at", "alliances") if k in mdoc}
+    if "shooting" in sel and "shots" in mdoc:
+        out["shots"] = mdoc["shots"]
+    return out
 
 
 def etag_matches(header: Optional[str], etag: str) -> bool:
@@ -335,7 +464,7 @@ def create_app(settings=None, storage=None, static_dir: Optional[Path] = None) -
             return parse_json(entry["body"]) if entry else None
         return parse_json(storage.get_bytes(key))
 
-    def assemble_export(event_key: str) -> Optional[bytes]:
+    def assemble_export(event_key: str, sections: Optional[tuple] = None) -> Optional[bytes]:
         event = read_part(event_file(event_key))
         if not isinstance(event, dict):
             return None
@@ -347,31 +476,49 @@ def create_app(settings=None, storage=None, static_dir: Optional[Path] = None) -
             keys = [event_file(event_key, kind, r.get(field)) for r in rows if isinstance(r, dict)]
             return list(dict.fromkeys(k for k in keys if k))      # drop repeats, keep order
 
-        team_keys, match_keys = listed("teams", "team_number"), listed("matches", "match_key")
+        sel = set(sections) if sections else None
+        need_teams = sel is None or bool(sel & {"summary", "shooting", "auto", "heatmaps",
+                                                "defense", "announcer"})
+        need_matches = sel is None or bool(sel & {"matches", "shooting"})
+        team_keys = listed("teams", "team_number") if need_teams else []
+        match_keys = listed("matches", "match_key") if need_matches else []
         keys = team_keys + match_keys
-        with ThreadPoolExecutor(max_workers=EXPORT_WORKERS) as pool:
-            parts = dict(zip(keys, pool.map(read_part, keys)))   # map keeps order
+        parts: dict = {}
+        if keys:
+            with ThreadPoolExecutor(max_workers=EXPORT_WORKERS) as pool:
+                parts = dict(zip(keys, pool.map(read_part, keys)))   # map keeps order
 
         def pick(ks: list) -> list:      # a listed part that is missing/invalid is skipped
             return [parts[k] for k in ks if parts.get(k) is not None]
 
-        doc = {"schema": EXPORT_SCHEMA, "version": 1, "event_key": event_key,
-               "contract": EXPORT_CONTRACT, "event": event,
-               "teams": pick(team_keys), "matches": pick(match_keys)}
+        if sel is None:
+            doc = {"schema": EXPORT_SCHEMA, "version": 1, "event_key": event_key,
+                   "contract": EXPORT_CONTRACT, "event": event,
+                   "teams": pick(team_keys), "matches": pick(match_keys)}
+        else:
+            doc = {"schema": EXPORT_SCHEMA, "version": 1, "event_key": event_key,
+                   "sections": list(sections), "contract": EXPORT_CONTRACT,
+                   "event": _filter_event_doc(event, sel)}
+            if need_teams:
+                doc["teams"] = [_filter_team_doc(t, sel) if isinstance(t, dict) else t
+                                for t in pick(team_keys)]
+            if need_matches:
+                doc["matches"] = [_filter_match_doc(m, sel) if isinstance(m, dict) else m
+                                  for m in pick(match_keys)]
         return json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
-    def cached_export(event_key: str) -> Optional[dict]:
-        ckey = "export:" + event_key
+    def cached_export(event_key: str, sections: Optional[tuple] = None) -> Optional[dict]:
+        ckey = f"export:{event_key}" + (":" + ",".join(sections) if sections else "")
         hit, entry = data_cache.get(ckey)
         if hit:
             return entry
-        # One assembly per event at a time: a burst of first requests waits for
-        # the first one's result instead of each reading the whole event.
-        with export_lock(event_key):
+        # One assembly per event+sections at a time: a burst of first requests waits
+        # for the first one's result instead of each reading the whole event.
+        with export_lock(ckey):
             hit, entry = data_cache.get(ckey)
             if hit:
                 return entry
-            body = assemble_export(event_key)
+            body = assemble_export(event_key, sections)
             entry = make_export_entry(body) if body is not None else None
             data_cache.put(ckey, entry)  # too big for the cache: served, just not kept
             return entry
@@ -380,10 +527,15 @@ def create_app(settings=None, storage=None, static_dir: Optional[Path] = None) -
     def download_event(event_key: str, request: Request):
         if event_file(event_key) is None:
             return _not_found()
-        entry = cached_export(event_key)
+        try:
+            sections = parse_export_sections(request.query_params.getlist("sections"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400,
+                                headers={"Cache-Control": "no-store"})
+        entry = cached_export(event_key, sections)
         if entry is None:
             return _not_found()
-        return serve_entry(entry, request, attachment(event_key))
+        return serve_entry(entry, request, attachment(export_attachment_name(event_key, sections)))
 
     @app.api_route("/media/{path:path}", methods=["GET", "HEAD"])
     def media(path: str, request: Request):

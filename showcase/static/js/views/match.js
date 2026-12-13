@@ -1,4 +1,4 @@
-import { h, pct, isNum, youtubePoster, matchHref, eventHref, matchDownloadHref, downloadRow } from '../ui.js';
+import { h, pct, isNum, youtubePoster, matchHref, teamHref, eventHref, matchDownloadHref, downloadRow, announcerTag, fmtAnnouncerWhen } from '../ui.js';
 import { getEvent, getMatch } from '../data.js';
 import { loadField } from '../field.js';
 import { createMatchPlayer, lineupPanel } from '../player.js';
@@ -26,6 +26,18 @@ export async function render({ ev, mk }) {
   if (!hasVideo) notes.push('We have not published a replay video for this match, so the map plays from the tracking data alone.');
   if (match.shots === null) notes.push('There is no shooting data for this season.');
 
+  const annNotes = Array.isArray(match.announcer) ? match.announcer : [];
+  const annSec = annNotes.length ? h('section.section', { 'aria-labelledby': 'match-an-title' },
+    h('h2#match-an-title', 'Announcer notes'),
+    h('p.section-note', 'What the webcast commentators said about robots in this match, matched to the game clock.'),
+    h('ol.an-list', annNotes.map((n) => h('li.an-item',
+      fmtAnnouncerWhen(n) ? h('span.an-clock.tnum', fmtAnnouncerWhen(n)) : null,
+      h('a.an-team-link.tnum', { href: teamHref(ev, n.team_number) }, String(n.team_number)),
+      announcerTag(n.type),
+      h('span.an-quote', `“${n.quote}”`),
+      n.youtube_url ? h('a.an-vid', { href: n.youtube_url, target: '_blank', rel: 'noopener noreferrer' },
+        'Video', h('span.sr-only', ' (opens YouTube in a new tab)')) : null)))) : null;
+
   const broadcast = src.youtube_key ? h('section.section.broadcast', { 'aria-labelledby': 'bc-title' },
     h('h2#bc-title', 'Source broadcast'),
     h('p.section-note', 'The event stream this match was analysed from, as uploaded by the broadcaster.'),
@@ -51,6 +63,7 @@ export async function render({ ev, mk }) {
           h('li', 'A short fading trail shows the last few seconds. A robot disappears where we lost track of it, rather than being guessed.'),
           ...notes.map((n) => h('li', n))),
         downloadRow(matchDownloadHref(ev, mk), 'Download match data (JSON)'))),
+    annSec,
     broadcast,
     pager);
 

@@ -100,9 +100,10 @@ from showcase.storage import from_settings, md5_bytes, md5_file, unversioned, ve
 
 VERSION = 1
 PARTNER_SIM_PREFIXES = ("2026manta", "2026sonar")
-METRIC_KEYS = ("movement", "cycles", "defense", "shooting_passing", "fuel_harvest",
-               "auto_paths", "shift_heatmap", "archetype")
+METRIC_KEYS = ("movement", "cycles", "defense", "defense_types", "shooting_passing",
+               "fuel_harvest", "auto_paths", "shift_heatmap", "archetype", "announcer")
 HEAT_BUCKETS = ("auto", "transition", "active", "inactive", "endgame")
+ANNOUNCER_ISSUE_TYPES = ("dead", "stuck", "broken", "tipped")
 SLOT_LABEL_WINDOW_S = 3.0
 LEADER_TOP_N = 8
 CACHE_DIR = REPO / "data" / "showcase_cache"
@@ -122,6 +123,8 @@ BOARDS = (
      "Average driving speed over the time the robot was tracked."),
     ("cycles_per_min", "Cycles per minute", "/min",
      "Round trips between the neutral zone and the alliance zone, per teleop minute."),
+    ("def_s_per_match", "Defense played", "s/match",
+     "Labelled seconds of crossing, zone or neutral-zone defense per match."),
     ("opp_side_frac", "Time on the opponent's side", "%",
      "Share of teleop spent in or next to the opponent's alliance zone."),
     ("intake_balls_per_match", "Fuel collected per match", "balls",
@@ -134,6 +137,7 @@ STAT_SOURCES = {
     "max_sustained_mps": ("movement", "max_sustained_mps"),
     "moving_frac": ("movement", "moving_frac"),
     "cycles_per_min": ("cycles", "cycles_per_min"),
+    "def_s_per_match": ("defense_types", "def_s_per_match"),
     "opp_side_frac": ("defense", "opp_side_frac"),
     "points_per_match": ("shooting_passing", "total_points_per_match"),
     "shots_per_match": ("shooting_passing", "shots_counted_per_match"),
@@ -565,6 +569,123 @@ def archetype_summary(env: Optional[dict], teams: list) -> Optional[dict]:
                                 if est else None)}
 
 
+def defense_row(dt_entry: Optional[dict], opp_entry: Optional[dict] = None) -> Optional[dict]:
+    """A team's defense stats for the site (defense_types + opp-side summary)."""
+    if not dt_entry:
+        return None
+    return {
+        "n_counted": int(dt_entry.get("n_counted") or 0),
+        "low_data": bool(dt_entry.get("low_data")),
+        "def_s_per_match": r(dt_entry.get("def_s_per_match"), 1),
+        "main_type": dt_entry.get("main_type"),
+        "crossing_s_per_match": r(dt_entry.get("crossing_s_per_match"), 1),
+        "zone_s_per_match": r(dt_entry.get("zone_s_per_match"), 1),
+        "neutral_s_per_match": r(dt_entry.get("neutral_s_per_match"), 1),
+        "hold_s_per_match": r(dt_entry.get("hold_s_per_match"), 1),
+        "def_share": r(dt_entry.get("def_share"), 3),
+        "matches_defending": int(dt_entry.get("matches_defending") or 0),
+        "blocks": int(dt_entry.get("blocks") or 0),
+        "block_delay_s": r(dt_entry.get("block_delay_s"), 1),
+        "block_stall_rate": r(dt_entry.get("block_stall_rate"), 3),
+        "defended_s_per_match": r(dt_entry.get("defended_s_per_match"), 1),
+        "defended_crossing_s_per_match": r(dt_entry.get("defended_crossing_s_per_match"), 1),
+        "defended_zone_s_per_match": r(dt_entry.get("defended_zone_s_per_match"), 1),
+        "defended_neutral_s_per_match": r(dt_entry.get("defended_neutral_s_per_match"), 1),
+        "held_s_per_match": r(dt_entry.get("held_s_per_match"), 1),
+        "cross_clean_n": int(dt_entry.get("cross_clean_n") or 0),
+        "cross_blocked_n": int(dt_entry.get("cross_blocked_n") or 0),
+        "cross_clean_s": r(dt_entry.get("cross_clean_s"), 1),
+        "cross_blocked_s": r(dt_entry.get("cross_blocked_s"), 1),
+        "cross_delay_s": r(dt_entry.get("cross_delay_s"), 1),
+        "opp_side_frac": r(opp_entry.get("opp_side_frac"), 3) if opp_entry else None,
+        "opp_side_s_per_match": r(opp_entry.get("opp_side_s_per_match"), 1) if opp_entry else None,
+        "matches_long": int(opp_entry.get("matches_long") or 0) if opp_entry else None,
+    }
+
+
+def defense_summary(env: Optional[dict], labels: dict) -> Optional[dict]:
+    """Event-level defense summary (seconds by type, crossing delay, where map, exclusions)."""
+    if not env:
+        return None
+    es = env.get("event_summary") or {}
+    excl = [
+        {"match_key": x["match_key"],
+         "label": labels.get(x["match_key"], short_match(x["match_key"])),
+         "team_number": int(x["team"]),
+         "reason": str(x.get("reason") or "")}
+        for x in es.get("excluded") or []
+    ]
+    return {
+        "robot_matches": int(es.get("robot_matches") or 0),
+        "defending_robot_matches": int(es.get("defending_robot_matches") or 0),
+        "seconds_by_type": dict(es.get("seconds_by_type") or {}),
+        "crossing": dict(es.get("crossing") or {}),
+        "zones": es.get("zones"),
+        "where": es.get("where"),
+        "excluded": excl,
+    }
+
+
+def announcer_row(entry: Optional[dict]) -> Optional[dict]:
+    """A team's announcer mention counts for the site."""
+    if not entry:
+        return None
+    return {
+        "n_counted": int(entry.get("n_counted") or 0),
+        "n_matches": int(entry.get("n_matches") or 0),
+        "issues": int(entry.get("issues") or 0),
+        "dead": int(entry.get("dead") or 0),
+        "stuck": int(entry.get("stuck") or 0),
+        "broken": int(entry.get("broken") or 0),
+        "tipped": int(entry.get("tipped") or 0),
+        "matches_with_issue": int(entry.get("matches_with_issue") or 0),
+        "defense_played": int(entry.get("defense_played") or 0),
+        "defended": int(entry.get("defended") or 0),
+        "penalty": int(entry.get("penalty") or 0),
+        "other": int(entry.get("other") or 0),
+        "n_mentions": int(entry.get("n_mentions") or 0),
+    }
+
+
+def _announcer_heard(env: Optional[dict]) -> bool:
+    return bool(env and ((env.get("event_summary") or {}).get("n_matches_heard") or 0) > 0)
+
+
+def announcer_summary(env: Optional[dict], labels: dict, order: dict) -> Optional[dict]:
+    """Event-level announcer summary + dead/stuck/broken/tipped callouts in play order."""
+    if not _announcer_heard(env):
+        return None
+    es = env.get("event_summary") or {}
+    issues = []
+    for k, t in (env.get("teams") or {}).items():
+        tn = int(k)
+        for n in t.get("notes") or []:
+            if n.get("type") not in ANNOUNCER_ISSUE_TYPES:
+                continue
+            mk = n.get("match_key")
+            issues.append({
+                "team_number": tn,
+                "match_key": mk,
+                "label": labels.get(mk, short_match(mk or "")),
+                "t_video": n.get("t_video"),
+                "t_match": n.get("t_match"),
+                "period": n.get("period"),
+                "type": n.get("type"),
+                "quote": str(n.get("quote") or ""),
+                "youtube_url": n.get("youtube_url"),
+            })
+    issues.sort(key=lambda n: (order.get(n["match_key"], 1 << 30),
+                               n["t_video"] if n["t_video"] is not None else -1,
+                               n["team_number"]))
+    return {
+        "n_matches": int(es.get("n_matches") or 0),
+        "n_matches_heard": int(es.get("n_matches_heard") or 0),
+        "n_events": int(es.get("n_events") or 0),
+        "by_type": dict(es.get("by_type") or {}),
+        "issues": issues,
+    }
+
+
 def team_row(team: int, n_matches: int, envs: dict) -> dict:
     row = {"team_number": int(team), "n_matches": int(n_matches)}
     for stat, (metric, field) in STAT_SOURCES.items():
@@ -575,11 +696,16 @@ def team_row(team: int, n_matches: int, envs: dict) -> dict:
     if mv is not None:
         row["low_data"] = bool(mv.get("low_data"))
     else:
-        flags = [bool(e.get("low_data")) for m in envs if m != "archetype"
+        flags = [bool(e.get("low_data")) for m in envs if m not in ("archetype", "announcer")
                  for e in [team_entry(envs, m, team)] if e and "low_data" in e]
         row["low_data"] = all(flags) if flags else True
     if "archetype" in envs:
         row["archetype"] = archetype_row(team_entry(envs, "archetype", team))
+    if "defense_types" in envs:
+        row["defense"] = defense_row(team_entry(envs, "defense_types", team),
+                                     team_entry(envs, "defense", team))
+    if _announcer_heard(envs.get("announcer")):
+        row["announcer"] = announcer_row(team_entry(envs, "announcer", team))
     return row
 
 
@@ -683,6 +809,8 @@ def build_event(event_key: str, year: int, info: dict, matches: list, envs: dict
                     for row in match_rows_by_team(envs, "shooting_passing").values())
     lab = sum(sum(m.labelled_s.values()) for m in matches)
     trk = sum(sum(m.tracked_s.values()) for m in matches)
+    labels = {x["match_key"]: x["label"] for x in rows_m}
+    order = {x["match_key"]: i for i, x in enumerate(rows_m)}
     return {
         "schema": "parallax.showcase.event", "version": VERSION,
         "event_key": event_key, "name": info.get("name") or event_key, "year": int(year),
@@ -698,6 +826,8 @@ def build_event(event_key: str, year: int, info: dict, matches: list, envs: dict
         "leaders": build_leaders(teams, envs),
         "maps": build_event_maps(envs, year),
         "archetypes": archetype_summary(envs.get("archetype"), teams),
+        "defense": defense_summary(envs.get("defense_types"), labels),
+        "announcer": announcer_summary(envs.get("announcer"), labels, order),
     }
 
 
@@ -708,6 +838,7 @@ def build_team(event_key: str, year: int, team: int, event_doc: dict, envs: dict
     mv = match_rows_by_team(envs, "movement")
     cy = match_rows_by_team(envs, "cycles")
     df = match_rows_by_team(envs, "defense")
+    dt = match_rows_by_team(envs, "defense_types")
     sp = match_rows_by_team(envs, "shooting_passing")
     rows = []
     for m in event_doc["matches"]:
@@ -718,18 +849,23 @@ def build_team(event_key: str, year: int, team: int, event_doc: dict, envs: dict
         else:
             continue
         k = (int(team), m["match_key"])
-        mvr, cyr, dfr, spr = mv.get(k) or {}, cy.get(k), df.get(k) or {}, sp.get(k) or {}
+        mvr, cyr, dfr, dtr, spr = (mv.get(k) or {}, cy.get(k), df.get(k) or {},
+                                   dt.get(k) or {}, sp.get(k) or {})
         cycles = None
         if cyr is not None and (cyr.get("cycles_teleop") is not None
                                 or cyr.get("cycles_auto") is not None):
             cycles = int(cyr.get("cycles_teleop") or 0) + int(cyr.get("cycles_auto") or 0)
-        rows.append({"match_key": m["match_key"], "label": m["label"], "alliance": alliance,
-                     "station": station, "tracked_s": r(mvr.get("tracked_s"), 1),
-                     "avg_speed_mps": r(mvr.get("avg_speed_mps")), "cycles": cycles,
-                     "opp_side_s": r(dfr.get("opp_side_s"), 1),
-                     "points": r(spr.get("total_points"), 1),
-                     "shots": int(spr["shots_counted"]) if spr.get("shots_counted") is not None else None,
-                     "has_video": bool(m["video"])})
+        row = {"match_key": m["match_key"], "label": m["label"], "alliance": alliance,
+               "station": station, "tracked_s": r(mvr.get("tracked_s"), 1),
+               "avg_speed_mps": r(mvr.get("avg_speed_mps")), "cycles": cycles,
+               "opp_side_s": r(dfr.get("opp_side_s"), 1),
+               "points": r(spr.get("total_points"), 1),
+               "shots": int(spr["shots_counted"]) if spr.get("shots_counted") is not None else None,
+               "has_video": bool(m["video"])}
+        if "defense_types" in envs:
+            row["def_s"] = r(dtr.get("def_s"), 1)
+            row["defended_s"] = r(dtr.get("defended_s"), 1)
+        rows.append(row)
     labels = {m["match_key"]: m["label"] for m in event_doc["matches"]}
     doc = {"schema": "parallax.showcase.team", "version": VERSION,
            "event_key": event_key, "team_number": int(team), "generated_at": now_iso(),
@@ -739,7 +875,11 @@ def build_team(event_key: str, year: int, team: int, event_doc: dict, envs: dict
            "heat": team_heat(envs.get("shift_heatmap"), team_entry(envs, "shift_heatmap", team),
                              year),
            "shooting": team_shooting(envs.get("shooting_passing"),
-                                     team_entry(envs, "shooting_passing", team))}
+                                     team_entry(envs, "shooting_passing", team)),
+           "defense": team_defense(envs.get("defense_types"),
+                                   team_entry(envs, "defense_types", team), labels),
+           "announcer": team_announcer(envs.get("announcer"),
+                                       team_entry(envs, "announcer", team), labels)}
     return with_team_extras(doc, previous)
 
 
@@ -797,6 +937,90 @@ def team_shooting(env: Optional[dict], entry: Optional[dict]) -> Optional[dict]:
             "shoot_dist_hist": list(entry.get("shoot_dist_hist") or [])}
 
 
+def team_defense(env: Optional[dict], entry: Optional[dict], labels: dict) -> Optional[dict]:
+    if not env or not entry:
+        return None
+    es = env.get("event_summary") or {}
+    order = {mk: i for i, mk in enumerate(labels)}
+    ms = []
+    for m in entry.get("matches") or []:
+        mk = m.get("match_key")
+        row = {
+            "match_key": mk,
+            "label": labels.get(mk, short_match(mk or "")),
+            "alliance": m.get("alliance"),
+            "station": m.get("station"),
+            "counted": bool(m.get("counted")),
+            "def_s": r(m.get("def_s"), 1),
+            "crossing_s": r(m.get("crossing_s"), 1),
+            "zone_s": r(m.get("zone_s"), 1),
+            "neutral_s": r(m.get("neutral_s"), 1),
+            "hold_s": r(m.get("hold_s"), 1),
+            "defended_s": r(m.get("defended_s"), 1),
+            "held_s": r(m.get("held_s"), 1),
+            "targets": dict(m.get("targets") or {}),
+            "defended_by": dict(m.get("defended_by") or {}),
+            "episodes": list(m.get("episodes") or []),
+            "crossings": list(m.get("crossings") or []),
+        }
+        if m.get("excluded"):
+            row["excluded"] = str(m["excluded"])
+        ms.append(row)
+    ms.sort(key=lambda x: order.get(x["match_key"], 1 << 30))
+    return {"perspective": "alliance", "zones": es.get("zones"), "clock": es.get("clock"),
+            "matches": ms}
+
+
+def team_announcer(env: Optional[dict], entry: Optional[dict], labels: dict) -> Optional[dict]:
+    if not _announcer_heard(env) or not entry:
+        return None
+    order = {mk: i for i, mk in enumerate(labels)}
+    notes = []
+    for n in entry.get("notes") or []:
+        mk = n.get("match_key")
+        notes.append({
+            "match_key": mk,
+            "label": labels.get(mk, short_match(mk or "")),
+            "t_video": n.get("t_video"),
+            "t_match": n.get("t_match"),
+            "period": n.get("period"),
+            "type": n.get("type"),
+            "quote": str(n.get("quote") or ""),
+            "youtube_url": n.get("youtube_url"),
+        })
+    notes.sort(key=lambda n: (order.get(n["match_key"], 1 << 30),
+                              n["t_video"] if n["t_video"] is not None else -1))
+    return {"n_counted": int(entry.get("n_counted") or 0),
+            "n_matches": int(entry.get("n_matches") or 0),
+            "notes": notes}
+
+
+def announcer_by_match(env: Optional[dict]) -> dict:
+    """{match_key: [note, ...]} from the announcer metric envelope."""
+    if not _announcer_heard(env):
+        return {}
+    by_mk: dict = {}
+    for k, t in (env.get("teams") or {}).items():
+        tn = int(k)
+        for n in t.get("notes") or []:
+            mk = n.get("match_key")
+            if not mk:
+                continue
+            by_mk.setdefault(mk, []).append({
+                "team_number": tn,
+                "t_video": n.get("t_video"),
+                "t_match": n.get("t_match"),
+                "period": n.get("period"),
+                "type": n.get("type"),
+                "quote": str(n.get("quote") or ""),
+                "youtube_url": n.get("youtube_url"),
+            })
+    for lst in by_mk.values():
+        lst.sort(key=lambda n: (n["t_video"] if n["t_video"] is not None else -1,
+                                n["team_number"]))
+    return by_mk
+
+
 # ================================================================= match bundle
 def robots_block(robot_rows: list) -> list:
     """export.match_robots rows -> contract robots[] (absolute metres)."""
@@ -827,7 +1051,8 @@ def phases_block(timeline: Optional[dict]) -> list:
 
 
 def build_match(event_key: str, md, timeline: Optional[dict], robots: list,
-                draw_frames: Optional[list], video: Optional[dict], has_shooting: bool) -> dict:
+                draw_frames: Optional[list], video: Optional[dict], has_shooting: bool,
+                announcer_notes: Optional[list] = None) -> dict:
     tv = (timeline or {}).get("video") or {}
     marks = (timeline or {}).get("marks") or {}
     fps = tv.get("fps")
@@ -840,7 +1065,7 @@ def build_match(event_key: str, md, timeline: Optional[dict], robots: list,
     shots = None
     if has_shooting:
         shots = build_shots(match_volleys(md), md.periods, md.frame_labels, fps or 60.0)
-    return {
+    doc = {
         "schema": "parallax.showcase.match", "version": VERSION,
         "event_key": event_key, "match_key": md.match_key,
         "label": match_label(md.comp_level, md.set_number, md.match_number, md.year),
@@ -852,6 +1077,9 @@ def build_match(event_key: str, md, timeline: Optional[dict], robots: list,
         "labelled_frac": labelled_frac(md.labelled_s, md.tracked_s),
         "robots": robots, "shots": shots,
     }
+    if announcer_notes is not None:
+        doc["announcer"] = announcer_notes
+    return doc
 
 
 def video_block(event_key: str, match_key: str, replay_id: str, draw_frames: list,
@@ -1179,6 +1407,9 @@ def publish_event(event_key: str, storage, writer: Writer, videos_spec: str, hei
         log(f"  --videos {videos_spec}: {len(want_video)} matches "
             f"({', '.join(short_match(k) for k in sorted(want_video)) or 'none'})")
     has_shooting = "shooting_passing" in envs
+    ann_env = envs.get("announcer")
+    ann_heard = _announcer_heard(ann_env)
+    ann_by_mk = announcer_by_match(ann_env) if ann_heard else {}
     out = {"videos": 0, "video_failures": [], "render_failures": [], "no_replay_video": [],
            "skipped": list(skipped), "video_rows": [], "dropped_refs": [], "pruned": [],
            "kept_stale": []}
@@ -1197,7 +1428,9 @@ def publish_event(event_key: str, storage, writer: Writer, videos_spec: str, hei
                                 mk in want_video, prune, rerender_stale, out, log)
         if video:
             out["videos"] += 1
-        doc = build_match(event_key, md, tl, robots, draw, video, has_shooting)
+        ann_notes = ann_by_mk.get(mk, []) if (ann_heard and isinstance(getattr(md, "announcer", None), dict)) else None
+        doc = build_match(event_key, md, tl, robots, draw, video, has_shooting,
+                          announcer_notes=ann_notes)
         match_docs[mk] = doc
         writer.put_json(f"site/events/{event_key}/matches/{mk}.json", doc, "match json")
 

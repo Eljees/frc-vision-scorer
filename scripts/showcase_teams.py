@@ -1213,6 +1213,26 @@ def team_facts(team_doc: dict) -> list:
     if cyc:
         add("cycles", "Cycles", f"{_g(cyc)} trips a minute between the neutral zone and its "
             f"alliance zone{_rank(ranks, 'cycles_per_min', n_ranked)}.")
+    df = s.get("defense") or {}
+    def_s = df.get("def_s_per_match")
+    if def_s is not None and (def_s >= 5.0 or (df.get("matches_defending") or 0) >= 2):
+        mt = df.get("main_type")
+        kind = {"crossing": "mostly blocking crossings", "zone": "mostly in the opponent's zone",
+                "neutral": "mostly in the neutral zone", "mixed": "across crossing, zone and neutral"}.get(mt)
+        txt = f"Plays about {_g(def_s, 1)} s of labelled defense per match{_rank(ranks, 'def_s_per_match', n_ranked)}"
+        if kind:
+            txt += f" ({kind})"
+        if df.get("blocks"):
+            txt += f", with {df['blocks']} blocked opponent crossings"
+            if df.get("block_delay_s") is not None:
+                txt += f" (+{_g(df['block_delay_s'], 1)} s median delay)"
+        add("defense", "Defense", txt + ".")
+    elif (df.get("defended_s_per_match") or 0) >= 10.0:
+        txt = f"Draws heavy defense: about {_g(df['defended_s_per_match'], 1)} s/match received"
+        if df.get("cross_delay_s") is not None:
+            txt += f" ({'+' if df['cross_delay_s'] >= 0 else ''}{_g(df['cross_delay_s'], 1)} s when blocked coming home)"
+        add("defense", "Defense", txt + ".")
+
     opp = s.get("opp_side_frac")
     if opp is not None:
         if opp >= 0.1:
@@ -1249,12 +1269,18 @@ INDEX_MATCH_KEYS = ("match_key", "label", "points", "shots", "avg_speed_mps", "c
 
 
 def index_event_entry(event_doc: dict, team_doc: dict) -> dict:
+    def _mrow(m: dict) -> dict:
+        row = {k: m.get(k) for k in INDEX_MATCH_KEYS}
+        if "def_s" in m:
+            row["def_s"] = m.get("def_s")
+        return row
+
     return {"event_key": event_doc["event_key"], "name": event_doc.get("name"),
             "year": event_doc.get("year"), "start_date": event_doc.get("start_date"),
             "end_date": event_doc.get("end_date"),
             "summary": team_doc.get("summary") or {}, "ranks": team_doc.get("ranks") or {},
             "n_ranked": team_doc.get("n_ranked"),
-            "matches": [{k: m.get(k) for k in INDEX_MATCH_KEYS} for m in team_doc.get("matches") or ()]}
+            "matches": [_mrow(m) for m in team_doc.get("matches") or ()]}
 
 
 def short_event_name(name) -> str:

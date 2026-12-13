@@ -1,4 +1,8 @@
-import { h, num, pct, isNum, fmtUnit, fmtClock, fmtDateRange, stationTag, matchHref, teamHref, eventHref, prefersReducedMotion, archHeight, archTag, ALLIANCE_NAME } from '../ui.js';
+import {
+  h, num, pct, isNum, fmtUnit, fmtSignedSec, fmtClock, fmtDateRange, stationTag,
+  matchHref, teamHref, eventHref, prefersReducedMotion, archHeight, archTag,
+  defenseTag, announcerTag, fmtAnnouncerWhen, ALLIANCE_NAME,
+} from '../ui.js';
 import { getEvent, getTeam, getTeamIndex, mediaUrl } from '../data.js';
 import { availableMetrics, trendSeries, trendChart, shortEventName } from '../trend.js';
 import { loadField, FieldView, drawCells, drawHub, allianceExtent, season, COLORS, DEFAULT_FIELD_M } from '../field.js';
@@ -12,6 +16,7 @@ const STATS = [
   ['max_sustained_mps', 'Top sustained speed', 'm/s'],
   ['moving_frac', 'Time moving', '%'],
   ['cycles_per_min', 'Cycles per minute', null],
+  ['def_s_per_match', 'Defense played', 's/match'],
   ['opp_side_frac', 'Time on the opponent’s side', '%'],
   ['coverage', 'Share of match time tracked', '%'],
 ];
@@ -196,12 +201,13 @@ export async function render({ ev, team }) {
   const has = (k) => ms.some((m) => isNum(m[k]));
   const matchSec = h('section.section', { 'aria-labelledby': 'tm-title' },
     h('h2#tm-title', 'Matches'),
-    ms.length ? h('div.table-scroll', { tabindex: 0, role: 'region', 'aria-label': 'Match table, scrolls sideways' },
+    ms.length ? h('div.table-scroll', { tabindex: 0, role: 'region', 'aria-labelledby': 'tm-title' },
       h('table.data-table',
         h('thead', h('tr', h('th', { scope: 'col' }, 'Match'), h('th', { scope: 'col' }, 'Station'),
           has('tracked_s') ? h('th', { scope: 'col' }, 'Tracked') : null,
           has('avg_speed_mps') ? h('th', { scope: 'col' }, 'Avg speed') : null,
           has('cycles') ? h('th', { scope: 'col' }, 'Cycles') : null,
+          has('def_s') ? h('th', { scope: 'col' }, 'Defense') : null,
           has('opp_side_s') ? h('th', { scope: 'col' }, 'Opp. side') : null,
           has('points') ? h('th', { scope: 'col' }, 'HUB pts') : null,
           has('shots') ? h('th', { scope: 'col' }, 'Shots') : null,
@@ -212,15 +218,19 @@ export async function render({ ev, team }) {
           has('tracked_s') ? h('td.tnum', isNum(m.tracked_s) ? fmtClock(m.tracked_s) : '–') : null,
           has('avg_speed_mps') ? h('td.tnum', fmtUnit(m.avg_speed_mps, 'm/s')) : null,
           has('cycles') ? h('td.tnum', num(m.cycles)) : null,
+          has('def_s') ? h('td.tnum', isNum(m.def_s) ? `${num(m.def_s, 1)} s` : '–') : null,
           has('opp_side_s') ? h('td.tnum', isNum(m.opp_side_s) ? `${num(m.opp_side_s)} s` : '–') : null,
           has('points') ? h('td.tnum', num(m.points)) : null,
           has('shots') ? h('td.tnum', num(m.shots)) : null,
           h('td', m.has_video ? h('span.flag-video', 'Replay') : '')))))) : h('p.empty', 'No matches for this team.'));
 
+  const defSec = defenseSection(ev, s.defense, data.defense, ranks, nRanked);
+  const annSec = announcerSection(ev, data.announcer);
+
   const node = h('div.wrap.page-pad.team-page', header,
     factsSection(facts, arch), photoSection(data.photos, ev, team, cleanups), highlightSection(data.highlights, ev, team),
     acrossSection(allEvents, index, ev, team, cleanups),
-    autoSec, heatSec, shootSec, matchSec);
+    autoSec, heatSec, shootSec, defSec, annSec, matchSec);
   return {
     title: `Team ${team}, ${evName}`,
     node,
@@ -304,9 +314,94 @@ const ACROSS = [
   ['avg_speed_mps', 'Average speed', 'm/s'],
   ['max_sustained_mps', 'Top sustained speed', 'm/s'],
   ['cycles_per_min', 'Cycles per minute', null],
+  ['def_s_per_match', 'Defense played', 's/match'],
   ['opp_side_frac', 'Time on the opponent’s side', '%'],
   ['coverage', 'Share of match time tracked', '%'],
 ];
+
+// ---- defense section (played, received, crossing impact, per-match rows)
+function defenseSection(ev, def, detail, ranks, nRanked) {
+  if (!def) return null;
+  const kpis = [
+    h('div.stat',
+      h('dt', 'Defense played'),
+      h('dd',
+        h('span.stat-val.tnum', fmtUnit(def.def_s_per_match, 's/match')),
+        isNum(ranks?.def_s_per_match) && isNum(nRanked) ? h('span.stat-rank', `${ordinal(ranks.def_s_per_match)} of ${nRanked}`) : null,
+        def.main_type ? defenseTag(def.main_type) : null),
+      h('p.stat-sub.tnum', `Crossing ${fmtUnit(def.crossing_s_per_match, 's')} · Zone ${fmtUnit(def.zone_s_per_match, 's')} · Neutral ${fmtUnit(def.neutral_s_per_match, 's')}`)),
+    h('div.stat',
+      h('dt', 'Blocked crossings caused'),
+      h('dd', h('span.stat-val.tnum', num(def.blocks))),
+      h('p.stat-sub.tnum', `Delay caused ${fmtSignedSec(def.block_delay_s)} · Stalled ${pct(def.block_stall_rate)}`)),
+    h('div.stat',
+      h('dt', 'Defense received'),
+      h('dd', h('span.stat-val.tnum', fmtUnit(def.defended_s_per_match, 's/match'))),
+      h('p.stat-sub.tnum', `Crossing ${fmtUnit(def.defended_crossing_s_per_match, 's')} · Zone ${fmtUnit(def.defended_zone_s_per_match, 's')} · Held ${fmtUnit(def.held_s_per_match, 's')}`)),
+    h('div.stat',
+      h('dt', 'Own crossings home (blocked − clean)'),
+      h('dd', h('span.stat-val.tnum', fmtSignedSec(def.cross_delay_s))),
+      h('p.stat-sub.tnum', `Clean ${fmtUnit(def.cross_clean_s, 's')} (${num(def.cross_clean_n)}) · Blocked ${fmtUnit(def.cross_blocked_s, 's')} (${num(def.cross_blocked_n)})`)),
+  ];
+
+  const ms = (detail && Array.isArray(detail.matches) ? detail.matches : [])
+    .filter((m) => (m.def_s || 0) > 0 || (m.defended_s || 0) > 0 || m.excluded);
+  const table = ms.length ? h('details.an-more',
+    h('summary', `Match-by-match defense (${ms.length} ${ms.length === 1 ? 'match' : 'matches'} with activity)`),
+    h('div.table-scroll', { tabindex: 0, role: 'region', 'aria-label': 'Per-match defense breakdown' },
+      h('table.data-table',
+        h('thead', h('tr',
+          h('th', { scope: 'col' }, 'Match'),
+          h('th', { scope: 'col' }, 'Played'),
+          h('th', { scope: 'col' }, 'Crossing'),
+          h('th', { scope: 'col' }, 'Zone'),
+          h('th', { scope: 'col' }, 'Neutral'),
+          h('th', { scope: 'col' }, 'Holds'),
+          h('th', { scope: 'col' }, 'Received'),
+          h('th', { scope: 'col' }, 'Held'))),
+        h('tbody', ms.map((m) => h(`tr${!m.counted ? '.low-data' : ''}`,
+          h('th', { scope: 'row' },
+            h('a', { href: matchHref(ev, m.match_key) }, m.label || m.match_key),
+            m.excluded ? h('span.low-flag', { title: m.excluded }, 'excluded') : null),
+          h('td.tnum', fmtUnit(m.def_s, 's')),
+          h('td.tnum', fmtUnit(m.crossing_s, 's')),
+          h('td.tnum', fmtUnit(m.zone_s, 's')),
+          h('td.tnum', fmtUnit(m.neutral_s, 's')),
+          h('td.tnum', fmtUnit(m.hold_s, 's')),
+          h('td.tnum', fmtUnit(m.defended_s, 's')),
+          h('td.tnum', fmtUnit(m.held_s, 's')))))))) : null;
+
+  return h('section.section', { 'aria-labelledby': 'team-def-title' },
+    h('h2#team-def-title', 'Defense'),
+    h('p.section-note', 'Teleop defense played and received, computed whenever both robots are tracked (a lower bound). Crossing includes hidden holds where a robot vanishes at its barrier while an opponent guards the exit.'),
+    h('dl.stat-grid.def-grid', kpis),
+    table);
+}
+
+// ---- announcer notes for this team
+function announcerSection(ev, ann) {
+  if (!ann || !Array.isArray(ann.notes)) return null;
+  const keyNotes = ann.notes.filter((n) => n.type !== 'other');
+  const routine = ann.notes.filter((n) => n.type === 'other');
+  const noteRow = (n) => h('li.an-item',
+    h('span.an-when',
+      h('a.an-match', { href: matchHref(ev, n.match_key) }, n.label || n.match_key),
+      fmtAnnouncerWhen(n) ? h('span.an-clock.tnum', fmtAnnouncerWhen(n)) : null),
+    announcerTag(n.type),
+    h('span.an-quote', `“${n.quote}”`),
+    n.youtube_url ? h('a.an-vid', { href: n.youtube_url, target: '_blank', rel: 'noopener noreferrer' },
+      'Video', h('span.sr-only', ' (opens YouTube in a new tab)')) : null);
+
+  return h('section.section', { 'aria-labelledby': 'team-an-title' },
+    h('h2#team-an-title', 'Announcer notes'),
+    h('p.section-note', `Transcribed from ${num(ann.n_counted)} of ${num(ann.n_matches)} matches. Commentary is a hint, not ground truth: the announcer follows one or two robots at a time and can miss things or react late.`),
+    keyNotes.length
+      ? h('ol.an-list', keyNotes.map(noteRow))
+      : h('p.empty', 'No issues, defense or penalty callouts for this team in its transcribed matches.'),
+    routine.length ? h('details.an-more',
+      h('summary', `${routine.length} other commentary ${routine.length === 1 ? 'mention' : 'mentions'}`),
+      h('ol.an-list', routine.map(noteRow))) : null);
+}
 
 /** "▲ +12", "▼ −0.3", "no change" from first to last value, in the stat's own unit. */
 function changeText(a, b, unit) {
