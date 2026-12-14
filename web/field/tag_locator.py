@@ -225,9 +225,19 @@ def solve_model(corr: dict, image_size, season: str, model: str,
     return best
 
 
+def solve_model_fixed_k1(corr: dict, image_size, season: str, k1: float) -> CameraCalibration:
+    """Single-view solve with the radial distortion HELD at ``k1`` (k2 = 0): only the
+    focal length (centred principal point, square pixels) and the 6-DOF pose are fitted.
+    For the manual calibration page's distortion slider — a view whose tags sit only at
+    the far ends of the field (2023) cannot pin the distortion down, but the operator
+    can judge it by eye from the wireframe over the middle of the field."""
+    return _solve_model_once(corr, image_size, season, "pp_k0", k1_fixed=float(k1))
+
+
 def _solve_model_once(corr: dict, image_size, season: str, model: str,
                       prev: Optional[CameraCalibration] = None,
-                      lens: Optional[CameraCalibration] = None) -> CameraCalibration:
+                      lens: Optional[CameraCalibration] = None,
+                      k1_fixed: Optional[float] = None) -> CameraCalibration:
     img = np.vstack([np.asarray(i, np.float64).reshape(-1, 2) for i, _ in corr.values()])
     obj = np.vstack([np.asarray(o, np.float64).reshape(-1, 3) for _, o in corr.values()])
     nfree = _NFREE[model] + 6
@@ -245,6 +255,8 @@ def _solve_model_once(corr: dict, image_size, season: str, model: str,
             K0[0, 2], K0[1, 2] = prev.K[0, 2], prev.K[1, 2]
         if model in ("pp_k1", "k1", "full"):
             D0[0] = float(np.asarray(prev.D).reshape(-1)[0])
+    if k1_fixed is not None:        # pp_k0 flags FIX_K1: calibrateCamera keeps this D0[0]
+        D0[0] = k1_fixed
     if model == "f_lens":
         K0 = np.asarray(lens.K, float).copy()
         if prev is not None and prev.K is not None:
@@ -361,7 +373,7 @@ def decode_in_roi(img, center, half, upscale, detect_fn) -> dict:
 _DETECTORS = threading.local()
 
 
-def thread_detector(**params):
+def thread_detector(families: str = "tag36h11", **params):
     """A pupil_apriltags Detector private to the calling thread, created once and
     NEVER destroyed: ``Detector.__del__`` segfaults intermittently (seen on qm22 when
     per-run detectors were garbage-collected), and a shared detector is not
@@ -369,10 +381,10 @@ def thread_detector(**params):
     cache = getattr(_DETECTORS, "cache", None)
     if cache is None:
         cache = _DETECTORS.cache = {}
-    key = tuple(sorted(params.items()))
+    key = (families,) + tuple(sorted(params.items()))
     det = cache.get(key)
     if det is None:
-        det = cache[key] = _immortal_detector_cls()(families="tag36h11", **params)
+        det = cache[key] = _immortal_detector_cls()(families=families, **params)
         _KEEPALIVE.append(det)          # survive thread exit too
     return det
 
@@ -396,14 +408,34 @@ def _immortal_detector_cls():
     return _IMMORTAL
 
 
-def make_roi_detect_fn():
+# 2023's 16h5 family has only 16 data bits (vs 36 for 36h11): at pupil_apriltags'
+# default hamming <= 2, random 4x4 patterns in crowds and scoreboards decode as
+# bogus tag IDs 1-8. Real competition 16h5 tags decode at hamming == 0 with
+# decision_margin ~80-100+, so gate 16h5 strictly on exact decodes.
+TAG16H5_MAX_HAMMING = 0
+TAG16H5_MIN_MARGIN = 40.0
+
+
+def filter_detections(dets, families: str = "tag36h11") -> dict[int, np.ndarray]:
+    """Filter raw pupil_apriltags detections -> {tag_id: (4,2) corners}."""
+    out: dict[int, np.ndarray] = {}
+    strict_16h5 = (families == "tag16h5")
+    for d in dets:
+        if strict_16h5 and (int(getattr(d, "hamming", 0)) > TAG16H5_MAX_HAMMING
+                            or float(getattr(d, "decision_margin", 100.0)) < TAG16H5_MIN_MARGIN):
+            continue
+        out[int(d.tag_id)] = np.asarray(d.corners, float)
+    return out
+
+
+def make_roi_detect_fn(families: str = "tag36h11"):
     """AprilTag detection tuned for upscaled small ROIs: no quad decimation (the
     default 2x decimation throws away exactly the detail an upscaled tiny tag needs)
     and mild decode sharpening. Uses the calling thread's cached detector."""
     def detect(frame_bgr):
-        det = thread_detector(quad_decimate=1.0, decode_sharpening=0.5)
+        det = thread_detector(families=families, quad_decimate=1.0, decode_sharpening=0.5)
         g = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
-        return {int(d.tag_id): np.asarray(d.corners, float) for d in det.detect(g)}
+        return filter_detections(det.detect(g), families=families)
     return detect
 
 

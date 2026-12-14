@@ -28,3 +28,16 @@ def test_roi_none_when_nothing_decodes(monkeypatch):
     out = ad.detect_tags_in_roi(np.zeros((400, 400, 3), np.uint8),
                                 click_xy=(200, 200), target_id=17)
     assert out is None
+
+
+def test_roi_forwards_the_tag_family_only_when_it_is_not_the_default(monkeypatch):
+    seen = []
+
+    def spy(frame_bgr, **kw):
+        seen.append(kw)
+        return {}
+    monkeypatch.setattr(ad, "detect_tags", spy)
+    frame = np.zeros((400, 400, 3), np.uint8)
+    ad.detect_tags_in_roi(frame, click_xy=(200, 200), target_id=1)
+    ad.detect_tags_in_roi(frame, click_xy=(200, 200), target_id=1, families="tag16h5")
+    assert seen == [{}, {"families": "tag16h5"}]

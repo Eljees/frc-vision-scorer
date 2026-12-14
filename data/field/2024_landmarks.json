@@ -1,0 +1,155 @@
+{
+ "_source": "derived from data/field/2024-crescendo.json (WPILib) and AdvantageScope Field3d_2024FRCFieldV4 (verified <= 2.3 mm tag residual) + FE-2024 Layout and Marking Diagram",
+ "landmarks": [
+  {
+   "name": "Field corner: Blue-Right (origin, scoring-table side)",
+   "x": 0.0,
+   "y": 0.0
+  },
+  {
+   "name": "Field corner: Blue-Left (far / amp side)",
+   "x": 0.0,
+   "y": 8.211
+  },
+  {
+   "name": "Field corner: Red-Right (scoring-table side)",
+   "x": 16.541,
+   "y": 0.0
+  },
+  {
+   "name": "Field corner: Red-Left (far / amp side)",
+   "x": 16.541,
+   "y": 8.211
+  },
+  {
+   "name": "Center line @ scoring-table side",
+   "x": 8.2705,
+   "y": 0.0
+  },
+  {
+   "name": "Center line @ far side",
+   "x": 8.2705,
+   "y": 8.211
+  },
+  {
+   "name": "Field center (centerline Note #3)",
+   "x": 8.2705,
+   "y": 4.1055
+  },
+  {
+   "name": "Blue Stage center (mean tags 14, 15, 16)",
+   "x": 4.8678,
+   "y": 4.1056
+  },
+  {
+   "name": "Red Stage center (mean tags 11, 12, 13)",
+   "x": 11.6765,
+   "y": 4.1056
+  },
+  {
+   "name": "Blue Speaker center (tag 7)",
+   "x": 0.0,
+   "y": 5.5479
+  },
+  {
+   "name": "Red Speaker center (tag 4)",
+   "x": 16.541,
+   "y": 5.5479
+  },
+  {
+   "name": "Blue Amp (tag 6, far wall)",
+   "x": 1.8415,
+   "y": 8.2042
+  },
+  {
+   "name": "Red Amp (tag 5, far wall)",
+   "x": 14.7008,
+   "y": 8.2042
+  },
+  {
+   "name": "Blue Source center (Red wall corner, mean tags 1, 2)",
+   "x": 15.6323,
+   "y": 0.5648
+  },
+  {
+   "name": "Red Source center (Blue wall corner, mean tags 9, 10)",
+   "x": 0.9088,
+   "y": 0.5648
+  },
+  {
+   "name": "Blue Wing line @ scoring-table side",
+   "x": 5.8725,
+   "y": 0.0
+  },
+  {
+   "name": "Blue Wing line @ far side",
+   "x": 5.8725,
+   "y": 8.211
+  },
+  {
+   "name": "Red Wing line @ scoring-table side",
+   "x": 10.6685,
+   "y": 0.0
+  },
+  {
+   "name": "Red Wing line @ far side",
+   "x": 10.6685,
+   "y": 8.211
+  },
+  {
+   "name": "Blue Spike Note 1 (stage side)",
+   "x": 2.8956,
+   "y": 4.101
+  },
+  {
+   "name": "Blue Spike Note 2 (speaker center)",
+   "x": 2.8956,
+   "y": 5.549
+  },
+  {
+   "name": "Blue Spike Note 3 (amp side)",
+   "x": 2.8956,
+   "y": 6.997
+  },
+  {
+   "name": "Red Spike Note 1 (stage side)",
+   "x": 13.6454,
+   "y": 4.101
+  },
+  {
+   "name": "Red Spike Note 2 (speaker center)",
+   "x": 13.6454,
+   "y": 5.549
+  },
+  {
+   "name": "Red Spike Note 3 (amp side)",
+   "x": 13.6454,
+   "y": 6.997
+  },
+  {
+   "name": "Centerline Note 1 (scoring-table side)",
+   "x": 8.2705,
+   "y": 0.749
+  },
+  {
+   "name": "Centerline Note 2",
+   "x": 8.2705,
+   "y": 2.425
+  },
+  {
+   "name": "Centerline Note 3 (mid-field)",
+   "x": 8.2705,
+   "y": 4.101
+  },
+  {
+   "name": "Centerline Note 4",
+   "x": 8.2705,
+   "y": 5.778
+  },
+  {
+   "name": "Centerline Note 5 (far / amp side)",
+   "x": 8.2705,
+   "y": 7.454
+  }
+ ]
+}

@@ -306,6 +306,28 @@ def test_caption_bar_spanning_two_views_is_masked_on_both():
         assert hits, (name, cams[name]["masks"])
 
 
+def test_thin_vertical_divider_between_lower_corners_is_detected():
+    """2024 Curie-style composite: a thin ~8 px vertical divider bar between
+    corner_left and corner_right (which shrinks to ~2 px at half-res after
+    activity bleed) must still split the lower row into both corners."""
+    rng = np.random.default_rng(16)
+    fw, fh = 1920, 1080
+    # 8 px horizontal bar (y 517..525) and 8 px vertical bar (x 947..955)
+    views = {
+        "main": (0, 0, fw, 517),
+        "corner_left": (0, 525, 947, fh - 525),
+        "corner_right": (955, 525, fw - 955, fh - 525),
+    }
+    frames = _render_shared(rng, views, n=24, blobs=55, size=(fh, fw))
+    for f in frames:
+        f[517:525, :] = (210, 210, 210)
+        f[525:, 947:955] = (210, 210, 210)
+    cams = ld.detect_layout_from_frames(frames)["cameras"]
+    assert set(cams) == {"main", "corner_left", "corner_right"}, cams
+    for name, exp in views.items():
+        assert _close(cams[name]["crop"], exp, tol=6), (name, cams[name]["crop"], exp)
+
+
 # --------------------------------------------------------------------------
 # per-event layout store
 # --------------------------------------------------------------------------
@@ -398,3 +420,89 @@ def test_load_views_uses_event_layout(uploads, monkeypatch):
     assert views["main"].crop == (0, 0, 1920, 460)
     other = {v.name: v for v in cv_mod.load_views("2026cur")}
     assert other["main"].crop == (0, 0, 1920, 723) and "corner_right" in other
+
+
+def _overlay_hides_divider_composite(rng):
+    """2023 Houston-style lower row: two views split by a still divider strip, with a
+    static scoreboard panel laid over the lower ~70% of the divider and part of both
+    views. Only the top rows still show the divider's edges; the panel is flat grey
+    with encoder noise (so it is not 'graphic') except a bit-identical patch over the
+    divider, and its own left/right edges are decoy seams."""
+    sep_y0, sep_y1 = 352, 374
+    div_x0, div_x1 = 440, 484
+    views = {"main": (0, 0, W, sep_y0),
+             "corner_left": (0, sep_y1, div_x0, H - sep_y1),
+             "corner_right": (div_x1, sep_y1, W - div_x1, H - sep_y1)}
+    statics = [(0, sep_y0, W, sep_y1 - sep_y0, _stone(rng, sep_y1 - sep_y0, W)),
+               (div_x0, sep_y1, div_x1 - div_x0, H - sep_y1,
+                _stone(rng, H - sep_y1, div_x1 - div_x0))]
+    frames = _render(rng, views, statics, [])
+    y0, x0, x1 = 420, 330, 590
+    for f in frames:
+        panel = 60 + rng.normal(0, 3, size=(H - y0, x1 - x0, 1))
+        f[y0:, x0:x1] = np.clip(panel, 0, 255).astype(np.uint8)
+        f[y0:, div_x0:div_x1] = 60
+    return views, frames
+
+
+def test_divider_hidden_by_overlay_is_found_from_the_rows_that_show_it():
+    rng = np.random.default_rng(23)
+    views, frames = _overlay_hides_divider_composite(rng)
+    cams = ld.detect_layout_from_frames(frames)["cameras"]
+    assert set(cams) == {"main", "corner_left", "corner_right"}, cams
+    for name, exp in views.items():
+        assert _close(cams[name]["crop"], exp, tol=8), (name, cams[name]["crop"], exp)
+
+
+def test_hidden_divider_test_is_sensitive_to_the_rule(monkeypatch):
+    """Guard for the test above: with the rule switched off the divider is missed."""
+    monkeypatch.setattr(ld, "HIDDEN_BESIDE_ACT", -1.0)
+    rng = np.random.default_rng(23)
+    views, frames = _overlay_hides_divider_composite(rng)
+    cams = ld.detect_layout_from_frames(frames)["cameras"]
+    assert not all(n in cams and _close(cams[n]["crop"], v, tol=8) for n, v in views.items())
+
+
+def _pole_in_one_view_composite(rng):
+    """One lower view with a still pole: bright and edged in the top rows, a frozen copy of
+    the scene (activity-free, no strong seams) below, with moving content beside it."""
+    sep_y0, sep_y1 = 352, 374
+    views = {"main": (0, 0, W, sep_y0), "corner_left": (0, sep_y1, W, H - sep_y1)}
+    statics = [(0, sep_y0, W, sep_y1 - sep_y0, _stone(rng, sep_y1 - sep_y0, W))]
+    frames = _render(rng, views, statics, [])
+    px0, px1 = 440, 484
+    frozen = np.median(np.stack([f[sep_y1 + 40:H, px0:px1] for f in frames]), axis=0).astype(np.uint8)
+    for f in frames:
+        f[sep_y1:sep_y1 + 40, px0:px1] = 250
+        f[sep_y1 + 40:H, px0:px1] = frozen
+    return views, frames
+
+
+def test_overlay_hidden_divider_rule_needs_a_static_overlay_beside_the_strip():
+    """A still strip that shows strong edges only in the top rows but has ACTIVE content
+    beside it in the other rows is a pole inside one view, not a separator."""
+    views, frames = _pole_in_one_view_composite(np.random.default_rng(24))
+    cams = ld.detect_layout_from_frames(frames)["cameras"]
+    assert len(cams) == 2 and "main" in cams, {k: v["crop"] for k, v in cams.items()}
+    lower = next(v for k, v in cams.items() if k != "main")     # a lone lower view is named by side
+    assert _close(lower["crop"], views["corner_left"], tol=8), lower["crop"]
+
+
+def test_pole_test_is_sensitive_to_the_beside_activity_guard(monkeypatch):
+    monkeypatch.setattr(ld, "HIDDEN_BESIDE_ACT", 1.0)        # accept whatever is beside it
+    _views, frames = _pole_in_one_view_composite(np.random.default_rng(24))
+    assert "corner_right" in ld.detect_layout_from_frames(frames)["cameras"]
+
+
+def test_2023_houston_qm1_splits_the_corner_views_at_the_divider_not_the_scoreboard():
+    """Real 2023cur_qm1: a scoreboard hides the lower part of the divider between the
+    corner views (x ~ 920-990); its right edge (x = 1133) used to win as the split."""
+    from pathlib import Path
+    video = Path(__file__).resolve().parents[2] / "data/prior_years/2023cur/2023cur_qm1.mp4"
+    if not video.is_file():
+        pytest.skip("2023cur_qm1 footage not present")
+    cams = ld.detect_layout(video)["cameras"]
+    assert set(cams) == {"main", "corner_left", "corner_right"}
+    left, right = cams["corner_left"]["crop"], cams["corner_right"]["crop"]
+    assert abs((left[0] + left[2]) - 920) <= 15, left
+    assert abs(right[0] - 990) <= 15, right

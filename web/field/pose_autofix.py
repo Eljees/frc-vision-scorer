@@ -183,6 +183,11 @@ def aggregate_tag_corners(video: str, crop: tuple, t_min: float, t_max: float,
     return out, diag, fps, n_frames
 
 
+def _detect_for_fm(img, fm):
+    fam = getattr(fm, "tag_family", "tag36h11")
+    return detect_tags(img) if fam == "tag36h11" else detect_tags(img, families=fam)
+
+
 def _validate_across_match(cal: CameraCalibration, video: str, crop: tuple, fm,
                            n_frames: int, min_tags: int, samples: int):
     """Best (lowest) per-frame median tag-alignment error, in meters, over evenly
@@ -198,7 +203,8 @@ def _validate_across_match(cal: CameraCalibration, video: str, crop: tuple, fm,
             ok, frame = cap.read()
             if not ok:
                 continue
-            err_m, ntags = tag_alignment_error(cal, detect_tags(frame[y:y + h, x:x + w]), fm)
+            err_m, ntags = tag_alignment_error(
+                cal, _detect_for_fm(frame[y:y + h, x:x + w], fm), fm)
             if ntags >= min_tags and err_m < best_err:
                 best_err, best_n = err_m, ntags
     finally:
@@ -212,8 +218,11 @@ def resolve_pose_from_video(video: str, crop: tuple, base_cal: CameraCalibration
     the window, re-solves pose against the fixed intrinsics, validates on held-out
     frames, and returns the guardrail verdict. Never persists anything."""
     cfg = cfg or PoseFixConfig()
+    fam = getattr(fm, "tag_family", "tag36h11")
+    det = None if fam == "tag36h11" else (lambda img: detect_tags(img, families=fam))
     corners, diag, fps, n_frames = aggregate_tag_corners(
-        video, crop, cfg.window[0], cfg.window[1], cfg.stride_sec, cfg.mad_px)
+        video, crop, cfg.window[0], cfg.window[1], cfg.stride_sec, cfg.mad_px,
+        detect_fn=det)
     corr = {tid: (c, fm.tag_corners_3d(tid)) for tid, c in corners.items() if tid in fm.tags}
     agg_diag = {"tags_aggregated": sorted(corr), "n_frames": n_frames,
                 "per_tag": {int(t): {"inliers": d[0], "seen": d[1], "std_px": round(d[2], 2)}

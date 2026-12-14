@@ -195,9 +195,10 @@ def test_wireframe_skips_floor_and_other_groups(monkeypatch):
 
 
 def test_season_without_wireframe_draws_only_perimeter_and_grid():
-    cam = _cam(FM24, "2024-crescendo")
+    fm22 = FieldModel(tags={}, length_m=16.46, width_m=8.23, season="2022-rapidreact")
+    cam = _cam(fm22, "2022-rapidreact")
     img = np.zeros((1080, 1920, 3), np.uint8)
-    hud_draw.draw_field_wireframe(img, cam, FM24)
+    hud_draw.draw_field_wireframe(img, cam, fm22)
     colors = {tuple(c) for c in img.reshape(-1, 3)[img.reshape(-1, 3).any(axis=1)]}
     assert colors <= {(0, 255, 0), (0, 180, 0)}
     assert (0, 255, 0) in colors

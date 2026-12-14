@@ -65,6 +65,8 @@ class Season:
     endgame_layout_switch: bool = False
     variant: str = "welded"
     source: str = "year"                 # "year" | "default" | "override"
+    tag_family: str = "tag36h11"         # pupil_apriltags family ("tag16h5" in 2023)
+    tag_size_m: float = 0.1651           # inner black-square edge length (6.5 in; 6.0 in in 2023)
 
     @property
     def has_tags(self) -> bool:
@@ -74,6 +76,7 @@ class Season:
         """JSON-able summary for API responses."""
         return {"year": self.year, "name": self.name, "tag_layout": self.tag_layout,
                 "variant": self.variant, "has_tags": self.has_tags,
+                "tag_family": self.tag_family, "tag_size_m": self.tag_size_m,
                 "wireframe": self.wireframe, "structures": self.structures,
                 "auto_s": self.auto_s, "teleop_s": self.teleop_s,
                 "endgame_s": self.endgame_s, "known": self.known, "source": self.source,
@@ -91,12 +94,12 @@ SEASONS: dict = {
                  auto_s=15.0, teleop_s=135.0, endgame_s=20.0,
                  structures=STRUCTURE_2025_REEF, field_m=(17.548, 8.052),
                  endgame_layout_switch=True),
-    2024: Season(2024, "2024 CRESCENDO", "2024-crescendo", None, None,
+    2024: Season(2024, "2024 CRESCENDO", "2024-crescendo", None, "2024-crescendo",
                  auto_s=15.0, teleop_s=135.0, endgame_s=20.0, structures=None,
                  field_m=(16.541, 8.211)),
-    2023: Season(2023, "2023 CHARGED UP", "2023-chargedup", None, None,
+    2023: Season(2023, "2023 CHARGED UP", "2023-chargedup", None, "2023-chargedup",
                  auto_s=15.0, teleop_s=135.0, endgame_s=30.0, structures=None,
-                 field_m=(16.54175, 8.0137)),
+                 field_m=(16.54175, 8.0137), tag_family="tag16h5", tag_size_m=0.1524),
 }
 
 

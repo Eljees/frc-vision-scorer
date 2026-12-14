@@ -109,6 +109,12 @@ DECOR_STD = 4.0          # min temporal std (grey levels) of a usable pixel
 DECOR_MIN_VALID = 0.08   # min share of the span with usable pixels
 SEAM_DECOR = 0.8         # decorrelated share of the span for a cam<->cam split ...
 SEAM_DECOR_EDGE = 0.5    # ... on a median-frame seam at least this strong
+# separator strips whose edges a static overlay hides over most of the span (2023 Houston:
+# a scoreboard covers the lower rows of the divider between the two corner views)
+HIDDEN_BANDS = 4         # the cross span is cut into this many row bands, each tried alone
+HIDDEN_MIN_BAND = 40     # px: a band narrower than this is too thin to judge a seam on
+HIDDEN_MIN_STRIP = 16    # px: narrowest strip accepted on band evidence alone
+HIDDEN_BESIDE_ACT = 0.10  # views beside the strip must be this still over the other rows (active ~0.8)
 # shot grouping (non-match cutaways in the sampled window)
 GROUP_TAU = 20.0         # thumbnail mean |diff| (grey levels) within one shot type
 GROUP_MIN_FRAC = 0.2     # min share of the samples for a group to be analysed
@@ -470,12 +476,50 @@ def _split_axis(e, A, G, lo, hi, c0, c1, full, full_cross=True, Mean=None, trust
         return float(Af[a - lo:b - lo].mean())
 
     runs = []
-    for s, t in _runs(static_mask[ilo - lo:ihi - lo], ilo, 3):
+    # Half-res activity blur bleeds BLEED (3 px) inward from each side, so a
+    # 7-8 px separator bar (e.g. 2024 Champs vertical divider) leaves a 2 px
+    # un-bled core; downstream checks still require strong seams + eb - ea >= 3.
+    for s, t in _runs(static_mask[ilo - lo:ihi - lo], ilo, 2):
         if runs and s - runs[-1][1] <= 6:
             runs[-1] = (runs[-1][0], t)              # shading splits one strip
         else:
             runs.append((s, t))
     min_len = max(8, int(MIN_VIEW_FRAC * full))
+
+    def hidden_edges(s, t):
+        """(ea, conf_a, eb, conf_b) for the still run [s, t) when a static overlay
+        washes its seams out over the full cross span, else None. Both edges must be
+        strong seams (>= SEAM_BAND) within one row band, and the views beside the
+        strip must be still (< HIDDEN_BESIDE_ACT) over the rows outside that band:
+        what hides the seam there is a static overlay laid over the views, not
+        camera content (a pole or a quiet camera area has activity beside it).
+        Only vertical separators (the columns axis) use this."""
+        n = c1 - c0
+        if not trust_run or n < HIDDEN_BANDS * HIDDEN_MIN_BAND:
+            return None
+        cuts = np.linspace(c0, c1, HIDDEN_BANDS + 1).astype(int)
+        for k in range(HIDDEN_BANDS):
+            b0, b1 = int(cuts[k]), int(cuts[k + 1])
+            pb = _seam_profile(e, lo, hi, b0, b1)
+            ia = [c for c in range(max(lo + 2, s - 16), min(hi - 1, s + 17)) if pb[c] >= SEAM_BAND]
+            ib = [c for c in range(max(lo + 2, t - 16), min(hi - 1, t + 17)) if pb[c] >= SEAM_BAND]
+            if not ia or not ib:
+                continue
+            ca_, cb_ = max(ia, key=lambda c: pb[c]), max(ib, key=lambda c: pb[c])
+            ea_, eb_ = _seam_pos(e, ca_, b0, b1), _seam_pos(e, cb_, b0, b1)
+            if eb_ - ea_ < HIDDEN_MIN_STRIP:
+                continue
+            rest = np.ones(n, bool)
+            rest[b0 - c0:b1 - c0] = False
+            left = A[max(lo, ea_ - 40):ea_, c0:c1][:, rest]
+            right = A[eb_:min(hi, eb_ + 40), c0:c1][:, rest]
+            if left.size == 0 or right.size == 0:
+                continue
+            if float(left.mean()) > HIDDEN_BESIDE_ACT or float(right.mean()) > HIDDEN_BESIDE_ACT:
+                continue
+            return ea_, float(pb[ca_]), eb_, float(pb[cb_])
+        return None
+
     for s, t in runs:
         if s - ilo < min_len or ihi - t < min_len:
             continue                       # no room for a camera view beyond it:
@@ -493,8 +537,11 @@ def _split_axis(e, A, G, lo, hi, c0, c1, full, full_cross=True, Mean=None, trust
         cores = _runs(Af[s - lo:t - lo] <= 0.012, s, 8)
         core = max(cores, key=lambda r: r[1] - r[0]) if cores else None
         still = core is not None and float(Gf[core[0] - lo:core[1] - lo].mean()) < 0.35
+        hidden = None
         if not cands and not still:
-            continue
+            hidden = hidden_edges(s, t)
+            if hidden is None:
+                continue
         # The strip's own texture makes seams inside it and a quiet camera
         # area can extend the still run past it, so pick its edges by how much
         # the span's mean colour jumps across each seam: the strip's outer
@@ -509,7 +556,9 @@ def _split_axis(e, A, G, lo, hi, c0, c1, full, full_cross=True, Mean=None, trust
                 return pos(c), float(prof[c])
             return x, 0.6
 
-        if trust_run:
+        if hidden is not None:
+            ea, ca, eb, cb = hidden
+        elif trust_run:
             # vertical strips (pillar, logo panel) usually have busy views on
             # both sides: the still run, less the activity blur bleed, is the
             # strip including its soft shaded edges. Where a quiet area of a

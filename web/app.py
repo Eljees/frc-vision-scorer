@@ -1954,7 +1954,8 @@ def _main_tag_alignment(video_path, main_view, frame_range, calib, field_model,
             if not ok:
                 continue
             crop = main_view.extract(frame)
-            detected = detect_tags(crop)
+            _fam = getattr(field_model, "tag_family", "tag36h11")
+            detected = detect_tags(crop) if _fam == "tag36h11" else detect_tags(crop, families=_fam)
             err_m, ntags = tag_alignment_error(calib, detected, field_model)
             if ntags >= CALIB_CHECK_MIN_TAGS and err_m < best_err:
                 best_err, best_n = err_m, ntags
@@ -13256,7 +13257,8 @@ class InferenceJob:
                         _drift_cal = self._main_calib_at(frame_num)
                         if main_view is not None and _drift_cal is not None:
                             main_crop = main_view.extract(frame)
-                            detected = detect_tags(main_crop)
+                            _fam = getattr(self.field_model, "tag_family", "tag36h11")
+                            detected = detect_tags(main_crop) if _fam == "tag36h11" else detect_tags(main_crop, families=_fam)
                             err_m, ntags = tag_alignment_error(_drift_cal, detected, self.field_model)
                             self._drift_monitor.record(current_match_time, err_m, ntags)
                             if self._drift_monitor.drifted:
@@ -14618,7 +14620,9 @@ async def calibration_auto(request: Request):
         if img is None:
             continue
         image_size = (img.shape[1], img.shape[0])
-        for tid, corners_2d in detect_tags(img).items():
+        _fam = getattr(fm, "tag_family", "tag36h11")
+        _det = detect_tags(img) if _fam == "tag36h11" else detect_tags(img, families=_fam)
+        for tid, corners_2d in _det.items():
             if tid in fm.tags and tid not in corr:
                 # corners_2d: detector order [TR, TL, BL, BR] (Task 3).
                 # corners_3d: FieldModel order (Task 2). >>> CORNER-ORDER ALIGNMENT <<<
@@ -14689,7 +14693,7 @@ def _match_stream_url(match_key: str):
 # /calibrate can grab frames from any local video the user picks (not only the
 # selected match's footage), so a sim render / offseason upload can be checked by
 # hand. Readable videos: the footage dirs (auto_calibrate.FOOTAGE_DIRS =
-# data/test_footage, data/videos — any file, any depth) and main-page uploads
+# data/test_footage, data/videos, data/prior_years — any file, any depth) and main-page uploads
 # (web/uploads/video_<md5>.<ext> only — that dir also holds calibration JSON etc.).
 # Every check compares RESOLVED paths: in a worktree data/test_footage and
 # web/uploads are symlinks into the main checkout, and a symlink inside a footage
@@ -14759,6 +14763,20 @@ def _calib_video_entry(p: Path, source: str, event: Optional[str]) -> Optional[d
             "match_default": False, "label": None}
 
 
+def _calib_footage_files(d: Path):
+    """The files directly in footage dir ``d``, plus the match footage in its per-event
+    folders (data/prior_years/2023cur/2023cur_qm1.mp4). Only a folder named like an
+    event key (2023cur) is entered, and only for ``<event>_<match>`` files — the
+    renders and scratch clips that sit next to the footage stay out of the picker."""
+    for p in sorted(d.iterdir()):
+        if p.is_dir() and re.fullmatch(r"\d{4}[A-Za-z0-9]+", p.name):
+            for q in sorted(p.glob(f"{p.name}_*")):
+                if auto_calibrate.valid_match_key(q.stem):
+                    yield q
+        else:
+            yield p
+
+
 def _list_calib_videos(event: Optional[str], upload_rows=()) -> list:
     """Every selectable video, the event's matches first (match order), then the
     rest newest first. ``upload_rows``: replay rows (source_video_path, match_key,
@@ -14768,7 +14786,7 @@ def _list_calib_videos(event: Optional[str], upload_rows=()) -> list:
     for d in _calib_footage_dirs():
         if not d.is_dir():
             continue
-        for p in sorted(d.iterdir()):
+        for p in _calib_footage_files(d):
             if p.name.startswith(".") or p.suffix.lower() not in CALIB_VIDEO_SUFFIXES:
                 continue
             if not p.is_file():
@@ -15139,7 +15157,9 @@ async def calibration_autofix_preview(request: Request):
     fm = FieldModel.load(season)
     try:
         _draw_field_overlay(main, cal, fm)
-        for tid, corners in detect_tags(main).items():
+        _fam = getattr(fm, "tag_family", "tag36h11")
+        _det = detect_tags(main) if _fam == "tag36h11" else detect_tags(main, families=_fam)
+        for tid, corners in _det.items():
             if tid not in fm.tags:
                 continue
             pts = np.asarray(corners, float).reshape(-1, 2)
@@ -15631,6 +15651,85 @@ async def _run_auto_calibrate(event: str, matches: list, cameras=None,
             import traceback
             traceback.print_exc()
             print(f"[auto-calib] {event}: joint lens pass crashed: {e}")
+
+    # Cross-view fallback for main: when main's AprilTags are too small to decode
+    # (e.g. wide-angle/cropped overhead strips) but >=1 corner camera calibrated
+    # cleanly, solve main from synchronized robot-bumper detections across views.
+    main_rec = run_records.get("main")
+    if ("main" in todo and "main" in layout
+            and (main_rec is None or main_rec.get("status") == "failed")):
+        try:
+            await asyncio.to_thread(
+                _auto_calib_main_crossview, event, run_records, layout, fm,
+                match_key, video)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"[auto-calib] {event}/main: cross-view fallback crashed: {e}")
+
+
+def _auto_calib_main_crossview(event: str, run_records: dict, layout: dict, fm,
+                               run_match: str, run_video) -> None:
+    """Fallback pass for ``main`` when AprilTag calibration fails: borrow
+    calibrated corner cameras and match synchronized robot bumpers."""
+    from web.field import crossview_calib
+    corners: dict[str, dict] = {}
+    for cam, cl in layout.items():
+        if cam == "main":
+            continue
+        cal = None
+        rec = run_records.get(cam) or field_store.load_auto_record(event, cam)
+        if (rec and rec.get("status") in ("ready", "verified", "confirmed")
+                and rec.get("calibration")):
+            try:
+                cal = CameraCalibration.from_json(rec["calibration"])
+            except Exception:
+                cal = None
+        if cal is None:
+            versions = field_store.load_versions(event, cam)
+            epoch = select_epoch(versions, run_match) if versions else None
+            if epoch is not None:
+                cal = epoch["calibration"]
+        if cal is not None:
+            corners[cam] = {"calibration": cal, "crop": cl.crop, "masks": cl.masks}
+    if not corners:
+        return
+    main_cl = layout["main"]
+    own = run_records.get("main") or {}
+    cfg = _auto_calib_cfg("main", fm)
+    eg = own.get("endgame_cutoff")
+    window = (cfg.window[0], float(eg["cutoff_s"])) if (eg and eg.get("cutoff_s") is not None) else cfg.window
+    try:
+        res = crossview_calib.calibrate_main_from_corners(
+            run_video, main_cl.crop, corners, fm,
+            main_masks=main_cl.masks, window=window, match_key=run_match,
+        )
+    except CalibrationError as e:
+        rec = dict(own)
+        rec["reason"] = f"{rec.get('reason', '')} [cross-view fallback failed: {e}]".strip()
+        field_store.save_auto_record(event, "main", rec)
+        run_records["main"] = rec
+        print(f"[auto-calib] {event}/main: cross-view fallback failed — {e}")
+        return
+    new_rec = res.record
+    if new_rec.get("status") == "ready":
+        new_rec["own_status"] = own.get("status")
+        new_rec["own_reason"] = own.get("reason", "")
+        if res.overlay is not None:
+            new_rec["preview"] = field_store.save_auto_preview(
+                event, "main", auto_calibrate.encode_jpeg(res.overlay))
+        if res.median is not None:
+            new_rec["frame"] = field_store.save_auto_frame(
+                event, "main", auto_calibrate.encode_jpeg(res.median))
+        field_store.save_auto_record(event, "main", new_rec)
+        run_records["main"] = new_rec
+        print(f"[auto-calib] {event}/main: cross-view -> ready — {new_rec.get('reason')}")
+    else:
+        rec = dict(own)
+        rec["reason"] = f"{rec.get('reason', '')} [{new_rec.get('reason', 'cross-view rejected')}]".strip()
+        field_store.save_auto_record(event, "main", rec)
+        run_records["main"] = rec
+        print(f"[auto-calib] {event}/main: cross-view -> rejected — {new_rec.get('reason')}")
 
 
 def _auto_calib_task_done(event: str, task) -> None:
@@ -16198,7 +16297,8 @@ async def calibration_frame(request: Request):
     detected = {}
     if season:                         # a field without AprilTags: frame only
         fm = FieldModel.load(season)
-        det = detect_tags(main)
+        _fam = getattr(fm, "tag_family", "tag36h11")
+        det = detect_tags(main) if _fam == "tag36h11" else detect_tags(main, families=_fam)
         detected = {str(tid): det[tid].tolist() for tid in det if tid in fm.tags}
     ok2, buf = cv2.imencode(".jpg", main, [cv2.IMWRITE_JPEG_QUALITY, 90])
     if not ok2:
@@ -16228,7 +16328,10 @@ async def calibration_refine_tag(request: Request):
         return JSONResponse(status_code=400, content={"error": f"unknown camera '{camera}'"})
     cx, cy, cw, ch = cl.crop
     crop = frame[cy:cy + ch, cx:cx + cw]
-    corners = detect_tags_in_roi(crop, (float(body["u"]), float(body["v"])), tid)
+    _fam = field_season_mod.season_for_event(body.get("event")).tag_family
+    corners = (detect_tags_in_roi(crop, (float(body["u"]), float(body["v"])), tid)
+               if _fam == "tag36h11"
+               else detect_tags_in_roi(crop, (float(body["u"]), float(body["v"])), tid, families=_fam))
     return {"corners": corners.tolist() if corners is not None else None}
 
 
@@ -16498,6 +16601,17 @@ async def calibration_solve_tags(request: Request):
     held = {k: v for k, v in corr.items() if _tag_id_of(k) in holdout_ids}
     solve_corr = {k: v for k, v in corr.items() if _tag_id_of(k) not in holdout_ids}
     start_match = body.get("start_match")
+    # k1: the operator's own radial distortion (slider) for an own-lens solve; ignored
+    # when the lens is borrowed / joint (those fix the lens already)
+    manual_k1 = None
+    if body.get("k1") is not None and not body.get("joint_with") and not body.get("lens_from"):
+        try:
+            manual_k1 = float(body["k1"])
+        except (TypeError, ValueError):
+            manual_k1 = float("nan")
+        if not math.isfinite(manual_k1) or abs(manual_k1) > 2.0:
+            return JSONResponse(status_code=400,
+                                content={"error": "k1 must be a number between -2 and 2"})
     prev = select_epoch(field_store.load_versions(event, camera), start_match)
     existing = prev["calibration"] if prev else None
     # lens_from: borrow a sibling corner camera's lens and solve only the pose (too
@@ -16529,6 +16643,12 @@ async def calibration_solve_tags(request: Request):
                 solve_corr, image_size, season,
                 lens_borrow.transfer_lens(lender.calibration, image_size))
             model = "pose"
+            spread = auto_calibrate.tag_spread_m(fm, {_tag_id_of(k) for k in solve_corr})
+        elif manual_k1 is not None:
+            # operator-chosen distortion (the page's slider): only focal + pose are fitted
+            from web.field import tag_locator as _tl
+            cal = _tl.solve_model_fixed_k1(solve_corr, image_size, season, manual_k1)
+            model = "pp_k1_manual"
             spread = auto_calibrate.tag_spread_m(fm, {_tag_id_of(k) for k in solve_corr})
         else:
             # Constrained lens first, freed only when the tags span the field: a free
@@ -16569,7 +16689,7 @@ async def calibration_solve_tags(request: Request):
     if fold is not None and fold.near_fold:
         suggestion = lens_borrow.lens_suggestion(
             _lens_options(event, camera, start_match), kind)
-        warning = fold_warning(fold, suggestion, lens_fixed=kind != "own")
+        warning = fold_warning(fold, suggestion, lens_fixed=kind != "own" or manual_k1 is not None)
     joint_out = None
     if joint is not None:
         jres, pver = joint
@@ -16590,6 +16710,8 @@ async def calibration_solve_tags(request: Request):
         lens_fields = lender.source_fields() if lender is not None else {}
         if implausible:
             lens_fields["implausible_override"] = implausible
+        if manual_k1 is not None:
+            lens_fields["lens_k1_manual"] = manual_k1
         if joint is not None:
             # the partner first (its version id goes into this camera's source); it
             # keeps its own epoch, inputs, masks and top crop
@@ -16654,6 +16776,9 @@ async def calibration_solve_tags(request: Request):
             "lens_from": (None if lender is None else
                           {"camera": lender.camera, "version_id": lender.version_id}),
             "joint": joint_out,
+            "k1": float(np.asarray(cal.D, float).reshape(-1)[0]),
+            "f_px": float(cal.K[0, 0]),
+            "k1_manual": manual_k1 is not None,
             "fold_ratio": None if fold is None else fold.to_json()["ratio"],
             "fold": None if fold is None else fold.to_json(),
             "warning": warning,
@@ -16682,6 +16807,31 @@ _TAG_MARKER_GROUPS = {
            ['14', '15'], ['4', '5'],                            # barge
            ['12', '13'], ['1', '2']],                           # coral stations
 }
+
+
+def _auto_marker_groups(tags: dict, radius_m: float = 1.0) -> list:
+    """Tag ids (str) that sit within ``radius_m`` of each other (single linkage, field
+    xy) -> one group each; singletons dropped. The calibrate map spreads a group apart
+    so its neighbouring markers can be clicked (2024: the speaker pairs and stage
+    triples). Seasons with a hand-picked list in _TAG_MARKER_GROUPS keep that."""
+    ids = list(tags)
+    parent = {i: i for i in ids}
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a_i, a in enumerate(ids):
+        for b in ids[a_i + 1:]:
+            if math.hypot(tags[a]["x"] - tags[b]["x"], tags[a]["y"] - tags[b]["y"]) <= radius_m:
+                parent[find(a)] = find(b)
+    groups: dict = {}
+    for i in ids:
+        groups.setdefault(find(i), []).append(i)
+    return sorted((sorted(g, key=int) for g in groups.values() if len(g) > 1),
+                  key=lambda g: int(g[0]))
 
 
 @app.get("/api/calibration/tag-map")
@@ -16716,7 +16866,7 @@ async def calibration_tag_map(season: Optional[str] = None, event: Optional[str]
         f2d.pop("image_path", None)
     return {"tags": tags, "field": {"length": fm.length_m, "width": fm.width_m},
             "season": season, "season_info": info.public(),
-            "marker_groups": _TAG_MARKER_GROUPS.get(info.year, []),
+            "marker_groups": _TAG_MARKER_GROUPS.get(info.year) or _auto_marker_groups(tags),
             "wireframe_legend": legend, "field2d": f2d}
 
 

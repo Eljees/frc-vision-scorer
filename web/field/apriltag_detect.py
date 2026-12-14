@@ -1,4 +1,4 @@
-"""Detect 36h11 AprilTags -> {tag_id: (4,2) image corners}."""
+"""Detect AprilTags (default 36h11; 16h5 for 2023) -> {tag_id: (4,2) image corners}."""
 from __future__ import annotations
 import cv2
 import numpy as np
@@ -13,17 +13,15 @@ import numpy as np
 _DETECTOR_PARAMS = {"quad_decimate": 1.0}
 
 
-def _detector():
+def _detector(families: str = "tag36h11"):
     from web.field.tag_locator import thread_detector  # lazy: tag_locator imports calibration
-    return thread_detector(**_DETECTOR_PARAMS)
+    return thread_detector(families=families, **_DETECTOR_PARAMS)
 
 
-def detect_tags(frame_bgr: np.ndarray) -> dict[int, np.ndarray]:
+def detect_tags(frame_bgr: np.ndarray, families: str = "tag36h11") -> dict[int, np.ndarray]:
+    from web.field.tag_locator import filter_detections
     gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-    out: dict[int, np.ndarray] = {}
-    for d in _detector().detect(gray):
-        out[int(d.tag_id)] = np.asarray(d.corners, dtype=float)  # (4,2)
-    return out
+    return filter_detections(_detector(families).detect(gray), families=families)
 
 
 def detect_tags_in_roi(
@@ -32,6 +30,7 @@ def detect_tags_in_roi(
     target_id: int,
     half: int = 60,
     upscale: int = 4,
+    families: str = "tag36h11",
 ) -> np.ndarray | None:
     """Run tag detection in a small upscaled window around a click and return the
     target tag's corners in FULL-FRAME pixel coords, or None.
@@ -49,7 +48,7 @@ def detect_tags_in_roi(
     if roi.size == 0:
         return None
     up = cv2.resize(roi, None, fx=upscale, fy=upscale, interpolation=cv2.INTER_CUBIC)
-    det = detect_tags(up)
+    det = detect_tags(up) if families == "tag36h11" else detect_tags(up, families=families)
     corners = det.get(int(target_id))
     if corners is None:
         return None

@@ -39,12 +39,13 @@ def test_2026_event_and_no_event_keep_the_2026_default():
     assert sn.season_for_event("2026cur").source == "year"
 
 
-def test_2024_and_2023_have_layouts_but_no_structures_or_wireframe():
+def test_2024_and_2023_have_layouts_and_wireframes_but_no_structures():
     s24 = sn.season_for_event("2024txho")
     assert s24.tag_layout == "2024-crescendo" and s24.structures is None
-    assert s24.wireframe is None
+    assert s24.wireframe == "2024-crescendo"
     s23 = sn.season_for_event("2023mil")
     assert s23.tag_layout == "2023-chargedup" and s23.structures is None
+    assert s23.wireframe == "2023-chargedup"
 
 
 @pytest.mark.parametrize("key", ["2022cmptx", "2019txho", "2030abc"])
@@ -113,4 +114,46 @@ def test_wireframe_load_is_cached_and_grouped():
     assert {"reef", "barge", "perimeter"} <= set(wf)
     assert wf["reef"].shape[1] == 6
     assert sn.wireframe_for(FieldModel.load("2025-reefscape-welded")) is wf
-    assert sn.wireframe_for(FieldModel.load("2024-crescendo")) is None
+    wf24 = sn.wireframe_for(FieldModel.load("2024-crescendo"))
+    assert {"stage", "speaker", "amp", "source", "perimeter"} <= set(wf24)
+    wf23 = sn.wireframe_for(FieldModel.load("2023-chargedup"))
+    assert {"grid", "charge_station", "substation", "barrier", "perimeter"} <= set(wf23)
+    fm22 = FieldModel(tags={}, length_m=16.46, width_m=8.23, season="2022-rapidreact")
+    assert sn.wireframe_for(fm22) is None
+
+
+def test_2023_uses_tag16h5_and_6_inch_corners():
+    import numpy as np
+    from web.field.apriltag_detect import detect_tags
+
+    s23 = sn.season_for_event("2023cur")
+    s24 = sn.season_for_event("2024cur")
+    assert s23.tag_family == "tag16h5" and s23.tag_size_m == pytest.approx(0.1524)
+    assert s24.tag_family == "tag36h11" and s24.tag_size_m == pytest.approx(0.1651)
+    assert s23.public()["tag_family"] == "tag16h5"
+
+    fm23 = FieldModel.load("2023-chargedup")
+    fm24 = FieldModel.load("2024-crescendo")
+    assert fm23.tag_family == "tag16h5" and fm23.tag_size_m == pytest.approx(0.1524)
+    assert fm24.tag_family == "tag36h11" and fm24.tag_size_m == pytest.approx(0.1651)
+
+    c23 = fm23.tag_corners_3d(1)
+    c24 = fm24.tag_corners_3d(1)
+    assert np.linalg.norm(c23[1] - c23[0]) == pytest.approx(0.1524, abs=1e-6)
+    assert np.linalg.norm(c24[1] - c24[0]) == pytest.approx(0.1651, abs=1e-6)
+
+    # Verify pupil_apriltags accepts tag16h5 cleanly on a blank frame.
+    blank = np.zeros((120, 160, 3), dtype=np.uint8)
+    assert detect_tags(blank, families="tag16h5") == {}
+
+    # 16h5 filter drops nonzero-hamming / low-margin false positives while keeping clean tags.
+    from types import SimpleNamespace
+    from web.field.tag_locator import filter_detections
+    c = np.zeros((4, 2))
+    raw = [
+        SimpleNamespace(tag_id=1, hamming=0, decision_margin=85.0, corners=c),
+        SimpleNamespace(tag_id=5, hamming=2, decision_margin=55.0, corners=c),
+        SimpleNamespace(tag_id=6, hamming=0, decision_margin=22.0, corners=c),
+    ]
+    assert list(filter_detections(raw, families="tag16h5")) == [1]
+    assert sorted(filter_detections(raw, families="tag36h11")) == [1, 5, 6]

@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
 
-# FRC 36h11 tag edge length (meters). TODO: confirm from 2026 game manual.
-TAG_SIZE_M = 0.1651  # 6.5 in (provisional)
+# Default FRC 36h11 tag inner black-square edge length (2024–2026: 6.5 in; 2023 16h5: 6.0 in).
+TAG_SIZE_M = 0.1651
+TAG_FAMILY = "tag36h11"
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "field"
 
@@ -54,6 +55,24 @@ class FieldModel:
     def alliance_side(self, point_xy) -> str:
         return "blue" if point_xy[0] < self.length_m / 2 else "red"
 
+    @property
+    def tag_family(self) -> str:
+        """AprilTag family for this field's season ('tag16h5' for 2023, else 'tag36h11')."""
+        if not self.season:
+            return TAG_FAMILY
+        from web.field.season import season_for_layout
+        s = season_for_layout(self.season)
+        return s.tag_family if s is not None else TAG_FAMILY
+
+    @property
+    def tag_size_m(self) -> float:
+        """Inner black-square edge length in metres (0.1524 m for 2023, else 0.1651 m)."""
+        if not self.season:
+            return TAG_SIZE_M
+        from web.field.season import season_for_layout
+        s = season_for_layout(self.season)
+        return float(s.tag_size_m) if s is not None else TAG_SIZE_M
+
     def tag_corners_3d(self, tag_id: int) -> np.ndarray:
         """4 corner positions (4,3) in field meters.
 
@@ -72,7 +91,7 @@ class FieldModel:
           index 3: bottom-right   (x>cx, y>cy)
         i.e. CW from top-right in image coordinates (y down).
         The 2D↔3D index alignment is reconciled/validated by Task 5's PnP RMS."""
-        s = TAG_SIZE_M / 2.0
+        s = self.tag_size_m / 2.0
         local = np.array([
             [0.0, -s, -s],
             [0.0,  s, -s],

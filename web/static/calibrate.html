@@ -210,8 +210,10 @@
   Grab a frame. Detected tags are outlined in <span style="color:#80ffb4">green</span>.
   For a tag you can see but that wasn't detected: <b>click it on the left frame</b>, then
   <b>click the matching tag on the right map</b>. The map is oriented to match the
-  camera's view (blue end left, red end right). Add several spread-out tags, then Solve. Need &ge; 8 points
-  (each detected tag = 4 points, each manual tag = 1).
+  camera's view (blue end left, red end right); if the camera is on the far side of the field
+  (red on the left of the picture), tick <b>rotate map 180°</b> under the map. Add several spread-out tags, then Solve. Need &ge; 3 tags and &ge; 5 points
+  (each detected tag = 4 points, each manual tag = 1); as many tags as the camera can see,
+  spread across the field, solve best (a view that only shows 6 tags still works).
 </p>
 
 <div class="controls">
@@ -266,9 +268,13 @@
     </label>
   </div>
   <div class="canvas-col">
-    <h2>Top-down tag map (oriented to camera: blue left, red right)</h2>
+    <h2 id="mapHeading">Top-down tag map (oriented to camera: blue left, red right)</h2>
     <div class="canvas-wrap"><canvas id="mapCanvas"></canvas></div>
     <div class="hint">Green = used · grey = available</div>
+    <label class="hint" style="display:inline-flex; align-items:center; gap:5px; margin-top:2px;"
+           title="Tick when this camera is on the opposite side of the field from the scoring table (red alliance on the left of the picture). The map turns 180 degrees so it looks like the frame.">
+      <input type="checkbox" id="mapFarSide"> Camera is across the field from the scoring table — rotate map 180°
+    </label>
   </div>
 </div>
 
@@ -283,11 +289,17 @@
 
 <div class="solve-row">
   <label style="color:#a0b0c0;" title="Corner cameras share a lens model. Joint: fit ONE lens to this camera's tags and the sibling's saved tags (saving writes a new version for both). Borrow: use the sibling's lens and solve only the pose. The main camera never lends, borrows or shares.">Lens
-    <select id="lensFrom" onchange="lensPin = null; lensExplicit = true; showLensHint();">
+    <select id="lensFrom" onchange="lensPin = null; lensExplicit = true; showLensHint(); syncK1Controls();">
       <option value="">solve own lens</option>
     </select>
   </label>
   <span id="lensHint" class="hint" style="margin:0;font-size:.85em;color:#889;"></span>
+  <span id="k1Box" style="display:inline-flex;align-items:center;gap:6px;color:#a0b0c0;"
+        title="For a view whose tags are only at the far ends of the field (2023) the distortion cannot be measured from the tags alone. Tick this, then drag the slider while watching the wireframe over the middle of the field: negative = barrel (straight lines bow outwards), positive = pincushion. The focal length and camera pose are re-fitted to your tags at every step.">
+    <label><input type="checkbox" id="k1Manual"> Set lens distortion by hand</label>
+    <input type="range" id="k1Slider" min="-1" max="0.5" step="0.005" value="0" disabled style="width:190px;">
+    <span id="k1Val" class="hint" style="margin:0;min-width:7.5em;font-family:monospace;">k1 = 0.000</span>
+  </span>
   <button class="primary" onclick="solve()">Solve &amp; preview</button>
   <span id="statusLine" class="rms-info">—</span>
   <span id="foldWarning" class="fold-warning" style="display:none;"></span>
@@ -448,7 +460,7 @@ document.addEventListener('visibilitychange', () => {
 
 (async function init(){
   await fetchCurrentEvent(); await loadDrift(); await loadVideos(); populateMatchSelector();
-  await fetchTagMap(); drawMap(); await loadZones();
+  await fetchTagMap(); loadMapSide(); drawMap(); await loadZones();
   await loadAutoStatus();
   // Manual correction opens itself for the drift-abort deep link (?match=) and
   // when the event has no auto record at all (nothing to review).
@@ -461,7 +473,7 @@ document.addEventListener('visibilitychange', () => {
 // Switching camera or match restores the covering epoch's saved correspondences
 // (or grabs a fresh frame when that epoch has none). Drift markers in the match
 // list are per camera, so a camera switch also relabels the options.
-document.getElementById('camera').addEventListener('change', function(){ populateMatchSelector(); refreshForSelection(); });
+document.getElementById('camera').addEventListener('change', function(){ loadMapSide(); populateMatchSelector(); refreshForSelection(); });
 document.getElementById('matchSel').addEventListener('change', function(){ refreshForSelection(); });
 // Picking a video grabs a frame from it straight away (asks first when manual tags
 // would be lost; cancelling restores the previous pick).
@@ -472,6 +484,10 @@ document.getElementById('videoSel').addEventListener('change', async function(){
 });
 document.getElementById('event').addEventListener('change', async function(){
   await loadVideos(); populateMatchSelector();
+  // The map (tag ids + positions, field drawing, season) belongs to the event's year:
+  // without this a newly typed 2023 event kept the previous season's tag map, so every
+  // pick was given the wrong id and the solve failed.
+  await fetchTagMap(); loadMapSide(); drawMap();
 });
 document.getElementById('videoUploadBtn').addEventListener('click', () => {
   document.getElementById('videoUploadInput').click();
@@ -740,9 +756,12 @@ function drawField2d(ctx, canvas){
   const pad = MAP_PAD / mapScale;
   // Some drawings have < pad of margin: the clipped strip stays dark.
   ctx.fillStyle = '#0a0a14'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  if (mapFlipped){ ctx.translate(canvas.width, canvas.height); ctx.rotate(Math.PI); }
   ctx.drawImage(field2d.entry.img, tlx - pad * kx, tly - pad * ky,
                 (field.length + 2 * pad) * kx, (field.width + 2 * pad) * ky,
                 0, 0, canvas.width, canvas.height);
+  ctx.restore();
   ctx.fillStyle = 'rgba(8,8,18,0.45)';   // dim so tag markers and zones stand out
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
@@ -770,7 +789,15 @@ function renderOverlayLegend(items){
 // image. So screen-x tracks x (NO horizontal flip), and since canvas-y is down we use
 // (W - y) so y=0 sits at the bottom. (A full 180° rotation would also mirror x, which
 // makes every manual pick land on the wrong tag — that was the earlier bug.)
+// A camera on the OTHER side of the field (opposite the scoring table) sees it turned
+// 180 degrees: red end at the left, y=0 at the top. The "rotate map" toggle (mapFarSide)
+// turns the map to match, so picking a tag by where it sits in the frame still gives
+// the right id — without it every pick lands on the mirrored tag and the solve is
+// mirrored / below the floor.
+let mapFlipped = false;
 function fieldToMap(x, y){
+  if (mapFlipped)
+    return [MAP_PAD + (field.length - x) * mapScale, MAP_PAD + y * mapScale];
   return [MAP_PAD + x * mapScale,
           MAP_PAD + (field.width - y) * mapScale];
 }
@@ -879,8 +906,32 @@ function drawZonesOnMap(ctx){
 
 // Inverse of fieldToMap: map-canvas pixels -> field meters.
 function mapToField(px, py){
+  if (mapFlipped)
+    return [field.length - (px - MAP_PAD) / mapScale, (py - MAP_PAD) / mapScale];
   return [(px - MAP_PAD) / mapScale, field.width - (py - MAP_PAD) / mapScale];
 }
+
+// Far-side camera toggle: remembered per event + camera (the same camera keeps its side).
+function mapSideKey(){
+  return 'calibMapFarSide:' + autoEvent() + ':' + (document.getElementById('camera').value || 'main');
+}
+function loadMapSide(){
+  let v = false;
+  try { v = localStorage.getItem(mapSideKey()) === '1'; } catch(e){ /* storage blocked */ }
+  setMapSide(v, false);
+}
+function setMapSide(v, remember){
+  mapFlipped = !!v;
+  document.getElementById('mapFarSide').checked = mapFlipped;
+  document.getElementById('mapHeading').textContent = mapFlipped
+    ? 'Top-down tag map (rotated for a far-side camera: red left, blue right)'
+    : 'Top-down tag map (oriented to camera: blue left, red right)';
+  if (remember){
+    try { localStorage.setItem(mapSideKey(), mapFlipped ? '1' : '0'); } catch(e){ /* ignore */ }
+  }
+  if (field) drawMap();
+}
+document.getElementById('mapFarSide').addEventListener('change', function(){ setMapSide(this.checked, true); });
 function usedIds(){
   const s = new Set(Object.keys(autoTags).map(Number));
   manualTags.forEach(m => s.add(m.id));
@@ -962,6 +1013,7 @@ async function refreshForSelection(){
   // a new camera / match: the server's lens default applies again unless the
   // restored epoch below carries its own lens choice
   lensExplicit = false; lensPin = null;
+  setK1Manual(null); lastSolvedK1 = null;     // distortion slider: per camera / epoch
   showFoldWarning(null);
   loadVersions();
   refreshAutofix();
@@ -991,6 +1043,7 @@ async function refreshForSelection(){
   manualTags = src.manual_tags || [];
   heldOut = new Set(src.holdout_ids || []);
   setLensFrom(lensValueOfSource(src), lensPinOfSource(src));   // re-preview with the same lens
+  setK1Manual(src.lens_k1_manual != null ? +src.lens_k1_manual : null);
   pendingPixel = null;
   redrawFrame(); drawMap(); renderRows();
   const span = epoch.start_match ? `from ${epoch.start_match} →` : 'event start →';
@@ -1393,8 +1446,58 @@ function showFoldWarning(text){
   el.style.display = text ? '' : 'none';
 }
 
+const MIN_OWN_LENS_TAGS = 3, MIN_OWN_LENS_POINTS = 5;
+
+// ---- Manual lens distortion (k1) ----
+// With the box ticked, solve-tags holds k1 at the slider value and fits only focal +
+// pose; every slider move re-previews (debounced) so the wireframe can be lined up by
+// eye. Unticked = the normal own-lens solve. Borrowed / joint lenses fix k1 already.
+let solveSeq = 0, lastSolvedK1 = null, k1Timer = null;
+function k1Applies(){ return !(document.getElementById('lensFrom').value || ''); }
+function manualK1Value(){
+  const on = document.getElementById('k1Manual').checked && k1Applies();
+  return on ? parseFloat(document.getElementById('k1Slider').value) : null;
+}
+function syncK1Controls(){
+  const applies = k1Applies(), on = document.getElementById('k1Manual').checked;
+  document.getElementById('k1Manual').disabled = !applies;
+  document.getElementById('k1Slider').disabled = !(applies && on);
+  document.getElementById('k1Box').style.opacity = applies ? '' : '0.45';
+}
+function showK1Value(v, auto){
+  document.getElementById('k1Val').textContent = 'k1 = ' + (v >= 0 ? ' ' : '') + v.toFixed(3)
+    + (auto ? ' (solved)' : '');
+}
+function setK1Manual(k1){        // restore / clear (k1 null = free solve)
+  const cb = document.getElementById('k1Manual'), sl = document.getElementById('k1Slider');
+  cb.checked = k1 != null;
+  if (k1 != null){
+    sl.min = Math.min(parseFloat(sl.min), Math.floor(k1 * 100) / 100);
+    sl.max = Math.max(parseFloat(sl.max), Math.ceil(k1 * 100) / 100);
+    sl.value = k1; showK1Value(k1, false);
+  }
+  syncK1Controls();
+}
+document.getElementById('k1Manual').addEventListener('change', function(){
+  const sl = document.getElementById('k1Slider');
+  if (this.checked){
+    // start from the solver's own estimate unless it is absurd (tags at the far ends only
+    // let a free fit run away to k1 >> 1): then start from no distortion
+    const start = (lastSolvedK1 != null && Math.abs(lastSolvedK1) <= 0.8) ? lastSolvedK1 : 0;
+    sl.value = start; showK1Value(start, false);
+  }
+  syncK1Controls();
+  solve({dryRun: true, preview: true});
+});
+document.getElementById('k1Slider').addEventListener('input', function(){
+  showK1Value(parseFloat(this.value), false);
+  clearTimeout(k1Timer);
+  k1Timer = setTimeout(() => solve({dryRun: true, preview: true}), 200);
+});
+
 async function solve(opts){
   opts = opts || {};
+  syncK1Controls();
   const lensValue = document.getElementById('lensFrom').value || '';
   const jointWith = lensValue.startsWith(JOINT_PREFIX) ? lensValue.slice(JOINT_PREFIX.length) : null;
   const lensFrom = (!jointWith && lensValue) ? lensValue : null;
@@ -1403,7 +1506,10 @@ async function solve(opts){
   if (lensFrom || jointWith){
     const what = jointWith ? 'A joint lens' : 'A borrowed lens';
     if (nTags < 2){ setStatus(`${what} needs ≥ 2 tags for the pose; have ${nTags}.`,'rms-err'); return; }
-  } else if (nPoints < 8){ setStatus(`Need ≥ 8 points; have ${nPoints}. Add more tags.`,'rms-err'); return; }
+  } else if (nTags < MIN_OWN_LENS_TAGS || nPoints < MIN_OWN_LENS_POINTS){
+    // the solver's own floor for a fresh lens (tag_locator.MODEL_MIN_TAGS pp_k1 = 3 tags,
+    // 2*points >= free params + 2 -> 5 points): a camera that sees only ~6 tags still solves
+    setStatus(`Need ≥ ${MIN_OWN_LENS_TAGS} tags and ≥ ${MIN_OWN_LENS_POINTS} points; have ${nTags} tags, ${nPoints} points. Add more tags.`,'rms-err'); return; }
   const event = document.getElementById('event').value.trim() || 'test';
   const camera = document.getElementById('camera').value.trim() || 'main';
   const pinned = (opts.dryRun && lensPin && lensPin.value === lensValue) ? lensPin.version_id : null;
@@ -1411,6 +1517,7 @@ async function solve(opts){
   const jointVersion = jointWith ? pinned : null;
   const startMatch = selectedMatch() || null;   // null = applies from event start
   if (!opts.dryRun) setStatus('Solving…','rms-info');
+  const mySeq = ++solveSeq;           // a slower, older preview must not overwrite a newer one
   try {
     // Overlay + stored source must describe the frame on screen, hence
     // currentFrameSource rather than the live timestamp/match inputs.
@@ -1425,13 +1532,22 @@ async function solve(opts){
         lens_from: lensFrom, lens_version_id: lensVersion,
         joint_with: jointWith, joint_version_id: jointVersion,
         allow_implausible: !!opts.allowImplausible,
+        k1: manualK1Value(),
         dry_run: !!opts.dryRun})});
     const j = await r.json();
+    if (mySeq !== solveSeq) return;
+    if (j.k1 != null && !j.k1_manual){
+      lastSolvedK1 = j.k1;
+      if (!document.getElementById('k1Manual').checked) showK1Value(j.k1, true);
+    }
     if (j.error){ showFoldWarning(null); setStatus('Solve error: '+j.error,'rms-err'); return; }
     // An implausible pose (upside down / mirrored / field behind the camera) is not
     // blocked: the server previews it unsaved and the save asks for confirmation.
     const implausibleText = j.implausible ? 'Physically implausible pose — '
-      + j.implausible.join('; ') : null;
+      + j.implausible.join('; ')
+      + (mapFlipped ? ' (check the picks: is this camera really on the far side?)'
+         : ' (picks look mirrored? If this camera is across the field from the scoring table,'
+           + ' tick "rotate map 180°" under the map and re-pick the tags)') : null;
     showFoldWarning([implausibleText, j.warning].filter(Boolean).join(' · ') || null);
     const rms = parseFloat(j.rms_error);
     let cls='rms-good'; if (rms>=20) cls='rms-bad'; else if (rms>=8) cls='rms-warn';
@@ -1445,7 +1561,8 @@ async function solve(opts){
         + `; ${jt.partner} ${jt.cameras[jt.partner].rms_px} px)`;
     } else {
       msg += j.lens_from ? ` · lens borrowed from ${j.lens_from.camera} (${j.lens_from.version_id}), pose only`
-                         : ` · own lens (model ${j.model})`;
+           : j.k1_manual ? ` · distortion set by hand (k1 ${j.k1.toFixed(3)}, f ${j.f_px.toFixed(0)} px)`
+                         : ` · own lens (model ${j.model}, k1 ${j.k1 != null ? j.k1.toFixed(3) : '?'})`;
     }
     if (j.fold_ratio != null) msg += ` · fold ratio ${j.fold_ratio.toFixed(2)}`;
     if (j.holdout_error_m != null){

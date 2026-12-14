@@ -332,10 +332,11 @@ def corner_step(video, match_key: str, camera: str, crop, masks, fm, epoch: dict
     match); None = the epoch's calibration frame via ``ref_view_fn``."""
     cfg = cfg or CornerStepConfig()
     t0 = time.time()
-    detect_fn = detect_fn or ac.make_detect_fn()
+    fam = getattr(fm, "tag_family", "tag36h11")
+    detect_fn = detect_fn or ac.make_detect_fn(families=fam)
     if roi_detect_fn is None:
         from web.field.tag_locator import make_roi_detect_fn
-        roi_detect_fn = make_roi_detect_fn()
+        roi_detect_fn = make_roi_detect_fn(families=fam)
     ecal, vid = epoch["calibration"], epoch["version_id"]
     # A camera re-aimed DURING the match cannot be served by any one calibration —
     # its tracking for this match is invalid. Drop it (never adopt a solve from the

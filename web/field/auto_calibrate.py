@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -41,7 +41,10 @@ from web.field.pose_autofix import (PoseFixConfig, aggregate_tag_corners, evalua
 from web.field.season import DEFAULT_LAYOUT
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-FOOTAGE_DIRS = (PROJECT_ROOT / "data" / "test_footage", PROJECT_ROOT / "data" / "videos")
+# data/prior_years holds one folder per past event (data/prior_years/2023cur/2023cur_qm1.mp4),
+# so the 2023 / 2024 footage is reachable by match key like the flat dirs' files.
+FOOTAGE_DIRS = (PROJECT_ROOT / "data" / "test_footage", PROJECT_ROOT / "data" / "videos",
+                PROJECT_ROOT / "data" / "prior_years")
 DOWNLOAD_DIR = PROJECT_ROOT / "data" / "test_footage"
 
 STATUSES = ("running", "ready", "verified", "confirmed", "failed")
@@ -201,24 +204,28 @@ def valid_match_key(match_key) -> bool:
 
 
 def local_video_for(match_key: str, dirs=None) -> Optional[Path]:
-    """``<dir>/<match_key>.mp4`` from the first footage dir that has it, else None.
+    """``<dir>/<match_key>.mp4`` (or ``<dir>/<event>/<match_key>.mp4``, the per-event
+    folders of data/prior_years) from the first footage dir that has it, else None.
     The key is validated first so it can never escape the footage dirs."""
     if not valid_match_key(match_key):
         return None
+    event = str(match_key).split("_", 1)[0]
     for d in (dirs or FOOTAGE_DIRS):
-        p = Path(d) / f"{match_key}.mp4"
-        if p.is_file() and p.stat().st_size > 0:
-            return p
+        for p in (Path(d) / f"{match_key}.mp4", Path(d) / event / f"{match_key}.mp4"):
+            if p.is_file() and p.stat().st_size > 0:
+                return p
     return None
 
 
 def _local_keys_for_event(event_key: str, dirs) -> set:
     keys = set()
+    if not re.fullmatch(r"[A-Za-z0-9]+", str(event_key or "")):
+        return keys                       # the key names a folder below: never a path
     for d in dirs:
         d = Path(d)
         if not d.is_dir():
             continue
-        for p in d.glob(f"{event_key}_*.mp4"):
+        for p in (*d.glob(f"{event_key}_*.mp4"), *(d / event_key).glob(f"{event_key}_*.mp4")):
             if valid_match_key(p.stem) and p.stem.startswith(f"{event_key}_"):
                 keys.add(p.stem)
     return keys
@@ -405,13 +412,13 @@ def resolve_reference_video(event_key: str, matches, dirs=None, download_dir=Non
 
 # ------------------------------------------------------------------------- detection
 
-def make_detect_fn():
+def make_detect_fn(families: str = "tag36h11"):
     """AprilTag detection with a detector PRIVATE to the calling thread. The shared
     ``apriltag_detect`` singleton holds non-thread-safe C state, and this runs in a
     background thread that may overlap an inference job's drift check or the
     calibrate UI. Detectors are cached per thread and never freed
     (``tag_locator.thread_detector``: pupil_apriltags' destructor can segfault)."""
-    from web.field.tag_locator import thread_detector
+    from web.field.tag_locator import filter_detections, thread_detector
 
     def detect(frame_bgr):
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
@@ -419,8 +426,10 @@ def make_detect_fn():
         # outlines, which erases the ~25 px tags of distant corner cameras
         # (2026casnd corner_right: 0 tags at 2, tags 5/8/9/10 at 1). ~5 ms per
         # corner crop, ~30 ms per main crop.
-        return {int(d.tag_id): np.asarray(d.corners, float)
-                for d in thread_detector(quad_decimate=1.0).detect(gray)}
+        return filter_detections(
+            thread_detector(families=families, quad_decimate=1.0).detect(gray),
+            families=families,
+        )
     return detect
 
 
@@ -854,10 +863,13 @@ def prepare_inputs(video, crop, fm, cfg: Optional[AutoCalibConfig] = None, detec
     """``run_camera``'s input stage (see ``Prep``). Raises AutoCalibError when the
     video yields no frames."""
     cfg = cfg or AutoCalibConfig()
-    detect_fn = detect_fn or make_detect_fn()
+    if getattr(fm, "season", "") and cfg.field_season != fm.season:
+        cfg = replace(cfg, field_season=fm.season)
+    fam = getattr(fm, "tag_family", "tag36h11")
+    detect_fn = detect_fn or make_detect_fn(families=fam)
     if roi_detect_fn is None:
         from web.field.tag_locator import make_roi_detect_fn
-        roi_detect_fn = make_roi_detect_fn()
+        roi_detect_fn = make_roi_detect_fn(families=fam)
     crop = tuple(int(c) for c in crop)
     agg = aggregate_with_best_frame(video, crop, fm, cfg, detect_fn)
     if agg["n_frames"] <= 0:
@@ -1006,10 +1018,13 @@ def run_camera(video, match_key: str, camera: str, crop, fm, versions,
     re-added from the median decodes (nor used by the median-frame validation
     fallback) — e.g. ``low_support_tags``."""
     cfg = cfg or AutoCalibConfig()
-    detect_fn = detect_fn or make_detect_fn()
+    if getattr(fm, "season", "") and cfg.field_season != fm.season:
+        cfg = replace(cfg, field_season=fm.season)
+    fam = getattr(fm, "tag_family", "tag36h11")
+    detect_fn = detect_fn or make_detect_fn(families=fam)
     if roi_detect_fn is None:
         from web.field.tag_locator import make_roi_detect_fn
-        roi_detect_fn = make_roi_detect_fn()
+        roi_detect_fn = make_roi_detect_fn(families=fam)
     crop = tuple(int(c) for c in crop)
     image_size = (crop[2], crop[3])
 
@@ -1306,10 +1321,13 @@ def resolve_moved_camera(video, match_key: str, camera: str, crop, fm, versions,
     most informative failure (the last full solve that produced a candidate). Its
     record carries ``attempts`` [{method, status, reason, excluded_tags}]."""
     cfg = cfg or AutoCalibConfig()
-    detect_fn = detect_fn or make_detect_fn()
+    if getattr(fm, "season", "") and cfg.field_season != fm.season:
+        cfg = replace(cfg, field_season=fm.season)
+    fam = getattr(fm, "tag_family", "tag36h11")
+    detect_fn = detect_fn or make_detect_fn(families=fam)
     if roi_detect_fn is None:
         from web.field.tag_locator import make_roi_detect_fn
-        roi_detect_fn = make_roi_detect_fn()
+        roi_detect_fn = make_roi_detect_fn(families=fam)
     crop = tuple(int(c) for c in crop)
     if prep is None:
         prep = prepare_inputs(video, crop, fm, cfg, detect_fn, roi_detect_fn)

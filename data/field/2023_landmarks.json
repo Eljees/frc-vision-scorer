@@ -1,0 +1,140 @@
+{
+ "_source": "derived from data/field/2023-chargedup.json (WPILib) and AdvantageScope Field3d_2023FRCFieldV5 (verified <= 0.41 mm tag residual) + FE-2023 Layout and Marking Diagram",
+ "landmarks": [
+  {
+   "name": "Field corner: Blue-Right (origin, scoring-table side)",
+   "x": 0.0,
+   "y": 0.0
+  },
+  {
+   "name": "Field corner: Blue-Left (far / substation side)",
+   "x": 0.0,
+   "y": 8.0137
+  },
+  {
+   "name": "Field corner: Red-Right (scoring-table side)",
+   "x": 16.54175,
+   "y": 0.0
+  },
+  {
+   "name": "Field corner: Red-Left (far / substation side)",
+   "x": 16.54175,
+   "y": 8.0137
+  },
+  {
+   "name": "Center line @ scoring-table side",
+   "x": 8.2709,
+   "y": 0.0
+  },
+  {
+   "name": "Center line @ far side",
+   "x": 8.2709,
+   "y": 8.0137
+  },
+  {
+   "name": "Field center",
+   "x": 8.2709,
+   "y": 4.0069
+  },
+  {
+   "name": "Blue Charge Station center",
+   "x": 3.8865,
+   "y": 2.742
+  },
+  {
+   "name": "Red Charge Station center",
+   "x": 12.655,
+   "y": 2.742
+  },
+  {
+   "name": "Blue Grid 1 center (cable-protector side, tag 8)",
+   "x": 1.0274,
+   "y": 1.0716
+  },
+  {
+   "name": "Blue Co-op Grid center (tag 7)",
+   "x": 1.0274,
+   "y": 2.748
+  },
+  {
+   "name": "Blue Grid 3 center (barrier side, tag 6)",
+   "x": 1.0274,
+   "y": 4.4244
+  },
+  {
+   "name": "Red Grid 1 center (cable-protector side, tag 1)",
+   "x": 15.5136,
+   "y": 1.0716
+  },
+  {
+   "name": "Red Co-op Grid center (tag 2)",
+   "x": 15.5136,
+   "y": 2.748
+  },
+  {
+   "name": "Red Grid 3 center (barrier side, tag 3)",
+   "x": 15.5136,
+   "y": 4.4244
+  },
+  {
+   "name": "Blue Double Substation (Red wall, tag 4)",
+   "x": 16.1788,
+   "y": 6.7498
+  },
+  {
+   "name": "Red Double Substation (Blue wall, tag 5)",
+   "x": 0.362,
+   "y": 6.7498
+  },
+  {
+   "name": "Blue Barrier tip (Community / Red Loading Zone divider)",
+   "x": 3.359,
+   "y": 5.492
+  },
+  {
+   "name": "Red Barrier tip (Community / Blue Loading Zone divider)",
+   "x": 13.182,
+   "y": 5.492
+  },
+  {
+   "name": "Blue Staging Mark 1 (scoring-table side)",
+   "x": 7.068,
+   "y": 0.918
+  },
+  {
+   "name": "Blue Staging Mark 2",
+   "x": 7.068,
+   "y": 2.136
+  },
+  {
+   "name": "Blue Staging Mark 3",
+   "x": 7.068,
+   "y": 3.355
+  },
+  {
+   "name": "Blue Staging Mark 4 (loading-zone side)",
+   "x": 7.068,
+   "y": 4.575
+  },
+  {
+   "name": "Red Staging Mark 1 (scoring-table side)",
+   "x": 9.474,
+   "y": 0.915
+  },
+  {
+   "name": "Red Staging Mark 2",
+   "x": 9.474,
+   "y": 2.136
+  },
+  {
+   "name": "Red Staging Mark 3",
+   "x": 9.474,
+   "y": 3.355
+  },
+  {
+   "name": "Red Staging Mark 4 (loading-zone side)",
+   "x": 9.474,
+   "y": 4.573
+  }
+ ]
+}

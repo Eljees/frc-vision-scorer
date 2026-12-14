@@ -610,3 +610,68 @@ def test_plausibility_gate_off_is_scoped():
         assert check_solve_plausible(cam, corr) is None
         assert check_solve_plausible(cam, corr, gate=False) is not None
     assert check_solve_plausible(cam, corr) is not None
+
+
+def _chargedup_far_ends_view(k1=-0.10, f=1000.0, size=(1920, 608)):
+    """2023 camera on the scoring-table side: every tag sits on the two alliance walls,
+    i.e. at the far ENDS of the picture (the case where distortion can't be measured).
+    Returns (corr {tag: (img(1,2), obj(1,3))}, camera centre, rvec, tvec)."""
+    import cv2
+    import numpy as np
+    from web.field.field_model import FieldModel
+    fm = FieldModel.load("2023-chargedup")
+    C = np.array([8.27, -4.5, 4.5]); T = np.array([8.27, 4.0, 0.5])
+    fwd = (T - C) / np.linalg.norm(T - C)
+    right = np.cross(fwd, [0, 0, 1.0]); right /= np.linalg.norm(right)
+    R = np.stack([right, np.cross(fwd, right), fwd])
+    rvec, _ = cv2.Rodrigues(R); tvec = (-R @ C).reshape(3, 1)
+    w, h = size
+    K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]])
+    D = np.array([k1, 0, 0, 0, 0.0])
+    corr = {}
+    for t in sorted(fm.tags):
+        p3 = fm.tag_corners_3d(t).mean(axis=0).reshape(1, 3)
+        uv = cv2.projectPoints(p3, rvec, tvec, K, D)[0].reshape(1, 2)
+        if 0 <= uv[0, 0] < w and 0 <= uv[0, 1] < h:
+            corr[t] = (uv, p3)
+    return corr, C, rvec, tvec
+
+
+def test_solve_model_fixed_k1_holds_distortion_and_recovers_pose():
+    import numpy as np
+    from web.field import tag_locator
+    corr, C, rvec, tvec = _chargedup_far_ends_view(k1=-0.10)
+    assert len(corr) >= 6
+    good = tag_locator.solve_model_fixed_k1(corr, (1920, 608), "2023-chargedup", -0.10)
+    assert abs(good.D[0] - (-0.10)) < 1e-9 and good.D[1] == 0
+    assert good.rms_error < 0.05
+    assert abs(good.K[0, 0] - 1000.0) < 30.0
+    R, _ = __import__("cv2").Rodrigues(good.rvec)
+    assert np.linalg.norm((-R.T @ good.tvec).reshape(3) - C) < 0.3
+    # a wrong distortion is visibly worse -> the operator can see it on the overlay
+    bad = tag_locator.solve_model_fixed_k1(corr, (1920, 608), "2023-chargedup", 0.20)
+    assert bad.D[0] == 0.2 and bad.rms_error > 5 * good.rms_error
+
+
+def test_solve_tags_manual_k1(tmp_path, monkeypatch):
+    """solve-tags {k1}: distortion held at the slider value, reported back, saved with
+    the version so the slider restores; a bad value is a clean 400."""
+    from web.field import store as field_store
+    monkeypatch.setattr(field_store, "UPLOAD_DIR", tmp_path)
+    corr, *_ = _chargedup_far_ends_view(k1=-0.10)
+    manual = [{"id": t, "u": float(uv[0, 0]), "v": float(uv[0, 1])} for t, (uv, _) in corr.items()]
+    body = {"event": "2023k1evt", "camera": "main", "image_size": [1920, 608],
+            "auto_tags": {}, "manual_tags": manual, "dry_run": True}
+    c = _client()
+    j = c.post("/api/calibration/solve-tags", json={**body, "k1": -0.10}).json()
+    assert j["k1_manual"] is True and abs(j["k1"] - (-0.10)) < 1e-9
+    assert j["model"] == "pp_k1_manual" and j["rms_error"] < 0.5
+    free = c.post("/api/calibration/solve-tags", json=body).json()
+    assert free["k1_manual"] is False and free["k1"] is not None       # slider's start value
+    for bad in ("x", 5.0, "nan"):
+        r = c.post("/api/calibration/solve-tags", json={**body, "k1": bad})
+        assert r.status_code == 400, bad
+    saved = c.post("/api/calibration/solve-tags", json={**body, "dry_run": False, "k1": -0.10})
+    assert saved.status_code == 200 and saved.json()["saved"] is True
+    ver = field_store.load_versions("2023k1evt", "main")[-1]
+    assert ver["source"]["lens_k1_manual"] == -0.10

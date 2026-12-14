@@ -54,7 +54,10 @@ import trimesh
 
 EXCLUDE_NAME = re.compile(
     r"coral|algae|ge-2550|carpet|washer|eyebolt|eyenut|carabiner|^hex\b|^hex[_\d.-]*$"
-    r"|game ?piece|fuel",
+    r"|game ?piece|fuel"
+    r"|^note($|[_\d])|high ?note|ge-2450[01]|ge-24205_hanging"
+    r"|traffic.?cone|cube.?v3|ge-2370[01]|nylock|shoulderbolt|sleeve bearing"
+    r"|rivet_|teenut|flat hex|hook_2_",
     re.IGNORECASE,
 )
 TAPE_NAME = re.compile(r"tape", re.IGNORECASE)
@@ -241,6 +244,35 @@ def season_rules(season: str, tp: dict[int, np.ndarray], L: float, W: float):
             ("trench", trench),
             ("bump", bump),
         ]
+    if season.startswith("2024"):
+        stage_b = around_centre((14, 15, 16), 2.0)
+        stage_r = around_centre((11, 12, 13), 2.0)
+        return [
+            ("stage", lambda c, lo, hi: stage_b(c, lo, hi) or stage_r(c, lo, hi)),
+            ("speaker", near((3, 4, 7, 8), 1.65)),
+            ("amp", near((5, 6), 1.3)),
+            ("source", near((1, 2, 9, 10), 1.35)),
+        ]
+    if season.startswith("2023"):
+        def charge_station(c, lo, hi):
+            return ((2.8 < c[0] < 4.95 or L - 4.95 < c[0] < L - 2.8)
+                    and 1.4 < c[1] < 4.1 and hi[2] > 0.02)
+
+        def grid(c, lo, hi):
+            return (c[0] < 1.45 or c[0] > L - 1.45) and c[1] < 5.52
+
+        def substation(c, lo, hi):
+            return ((c[0] < 0.6 or c[0] > L - 0.6) and c[1] > 5.52) or (
+                (c[0] < 2.75 or c[0] > L - 2.75) and c[1] > W - 0.45 and hi[2] > 0.3)
+
+        def barrier(c, lo, hi):
+            return (1.1 < c[0] < 3.45 or L - 3.45 < c[0] < L - 1.1) and 5.25 < c[1] < 5.75
+        return [
+            ("charge_station", charge_station),
+            ("grid", grid),
+            ("substation", substation),
+            ("barrier", barrier),
+        ]
     return []
 
 
@@ -262,12 +294,14 @@ def classify(name: str, poly: np.ndarray, rules, L: float, W: float) -> str:
 
 # ---------------------------------------------------------------- main
 def extract(glb, config, tags_path, angle, dp, min_len, min_extent=0.0, dedupe=0.005,
-            season=None):
+            season=None, extra_z_rot=0.0):
     t0 = time.time()
     cfg = json.loads(Path(config).read_text())
     tags = json.loads(Path(tags_path).read_text())
     L, W = float(tags["field"]["length"]), float(tags["field"]["width"])
     M = config_rotation(cfg)
+    if extra_z_rot:
+        M = trimesh.transformations.rotation_matrix(math.radians(extra_z_rot), [0, 0, 1]) @ M
     M[:3, 3] += [L / 2, W / 2, 0.0]
     season = season or Path(tags_path).stem
     tp = tag_points(tags)
@@ -278,7 +312,7 @@ def extract(glb, config, tags_path, angle, dp, min_len, min_extent=0.0, dedupe=0
     # --- tag residual check against all non-game-piece geometry
     vs, fs, off = [], [], 0
     for name, v, f in nodes:
-        if re.search(r"coral|algae|ge-2550|fuel", name, re.I):
+        if re.search(r"coral|algae|ge-2550|fuel|^note($|[_\d])|traffic.?cone|cube.?v3", name, re.I):
             continue
         vs.append(v); fs.append(f + off); off += len(v)
     full = trimesh.Trimesh(np.concatenate(vs), np.concatenate(fs), process=False)
@@ -331,12 +365,15 @@ def extract(glb, config, tags_path, angle, dp, min_len, min_extent=0.0, dedupe=0
         S = S[np.linalg.norm(S[:, 3:] - S[:, :3], axis=1) > 1e-3]
         out[g] = np.round(S, 3).tolist()
 
+    rotations_used = list(cfg.get("rotations", []))
+    if extra_z_rot:
+        rotations_used.append({"axis": "z", "degrees": extra_z_rot})
     meta = {
         "source": f"AdvantageScope {Path(glb).parent.name} (github.com/Mechanical-Advantage/"
                   "AdvantageScopeAssets, release archive-v1)",
         "season": season,
         "field": {"length": L, "width": W},
-        "transform": {"advantagescope_rotations": cfg.get("rotations", []),
+        "transform": {"advantagescope_rotations": rotations_used,
                       "translation": [L / 2, W / 2, 0.0],
                       "matrix": np.round(M, 9).tolist()},
         "max_tag_residual_mm": round(worst * 1000, 2),
@@ -358,6 +395,10 @@ def extract(glb, config, tags_path, angle, dp, min_len, min_extent=0.0, dedupe=0
 COLOURS = {"reef": "#c040ff", "barge": "#ff8c00", "coral_station": "#00b0b0",
            "processor": "#2a9d2a", "hub": "#e0b000", "tower": "#ff00ff",
            "outpost": "#00b0b0", "trench": "#8050ff", "bump": "#ff6020",
+           "stage": "#c040ff", "speaker": "#e03030", "amp": "#ff8c00",
+           "source": "#00b0b0",
+           "grid": "#c040ff", "charge_station": "#ff8c00", "substation": "#00b0b0",
+           "barrier": "#e0b000",
            "tape": "#3060ff", "floor": "#7090c0", "perimeter": "#30a030",
            "other": "#909090"}
 
@@ -430,9 +471,11 @@ def main():
                     help="min polyline bounding-box diagonal, m (drops bolt rings, small parts)")
     ap.add_argument("--dedupe", type=float, default=0.04,
                     help="endpoint grid for segment de-duplication, m")
+    ap.add_argument("--extra-z-rot", type=float, default=0.0,
+                    help="extra Z rotation in deg applied after config rotations (e.g. 180 for wall-blue GLBs)")
     a = ap.parse_args()
     meta, tp = extract(a.glb, a.config, a.tags, a.angle, a.dp, a.min_len, a.min_extent,
-                       a.dedupe, a.season)
+                       a.dedupe, a.season, a.extra_z_rot)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(meta, separators=(",", ":")))
     if a.preview:
