@@ -264,7 +264,8 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python --index-strategy unsafe-best-match \
   --override deploy/runpod/requirements-runpod-overrides.txt -r deploy/runpod/requirements-runpod.txt
 uv pip uninstall --python .venv/bin/python opencv-python
-uv pip install --python .venv/bin/python --reinstall --no-deps opencv-python-headless==4.10.0.84
+uv pip install --python .venv/bin/python --reinstall --no-deps \
+  "$(grep '^opencv-python-headless==' deploy/runpod/requirements-runpod.txt)"
 SAM2_BUILD_CUDA=0 uv pip install --python .venv/bin/python --no-deps --no-build-isolation \
   -r deploy/runpod/requirements-runpod-git.txt
 ```
