@@ -5,13 +5,15 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-io_utils = pytest.importorskip("sam3.model.io_utils")
 
+# First: on a Mac this installs the hook that lets sam3 import at all.
 from web.field import sam3_tracker  # noqa: E402
 from web.field.sam3_tracker import (  # noqa: E402
     _uninstall_threaded_frame_loader,
     install_threaded_frame_loader,
 )
+
+io_utils = pytest.importorskip("sam3.model.io_utils")
 
 MEAN = (0.5, 0.5, 0.5)
 STD = (0.5, 0.5, 0.5)

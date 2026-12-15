@@ -802,6 +802,9 @@ def test_sam3_multiplex_build_output_shim_keeps_refined_masks_on_uncached_frame(
     over a cached frame as before, and leaves no placeholder behind."""
     import types
 
+    import torch
+    if not torch.cuda.is_available():
+        pytest.skip("the multiplex modules read CUDA device properties at import")
     mt = pytest.importorskip("sam3.model.sam3_multiplex_tracking")
     real_build = mt.Sam3MultiplexTrackingWithInteractivity._build_sam2_output
 
