@@ -227,10 +227,11 @@ beats that noise and no match gets worse.
 |---|---|
 | GPU | NVIDIA with 24 GB VRAM recommended (RTX 3090/4090/5090 class). Peak use is about 13 GB with the defaults. CUDA 12.8 builds: Ampere, Ada, Hopper and Blackwell all work. |
 | AMD GPU | RX 7900 XTX (RDNA3, 24 GB) works with the ROCm 7.1 PyTorch wheels: about 22 minutes a match, 10 GB peak VRAM. See [AMD GPUs](#amd-gpus-rocm). Other AMD GPUs are untested. |
+| Apple Silicon Mac | Experimental. Runs on the Apple GPU (macOS 14 or later), slower than NVIDIA; tried on an M5 Pro with 24 GB. SAM 3 tracking has not been scored against the ground truth there yet. See [Apple Silicon Macs](#apple-silicon-macs). |
 | CPU | The pipeline is mostly serial Python and uses about 3-4 cores per match, so a fast single-thread CPU matters as much as the GPU. |
 | RAM | 32 GB or more. |
 | Disk | About 20 GB for the environment and model caches, plus about 120 MB per match video. |
-| OS | Linux x86_64 (developed on Ubuntu-based Pop!_OS). |
+| OS | Linux x86_64 (developed on Ubuntu-based Pop!_OS), or macOS on Apple Silicon. |
 
 ## Install
 
@@ -308,6 +309,56 @@ Measured on an RX 7900 XTX (Ryzen 7 9800X3D, 2026cur qm8, Jev reads off):
 | + `PYTORCH_MIOPEN_SUGGEST_NHWC=0` | 0.37-0.48 s/frame | 35 min |
 | + Triton attention | 0.22-0.28 s/frame | 24 min |
 | + value projection after attention | 0.21-0.23 s/frame | 22 min |
+
+#### Apple Silicon Macs
+
+Use Homebrew for the system packages:
+
+```bash
+brew install git git-lfs ffmpeg tesseract deno uv
+git lfs install
+```
+
+Then run the recipe above with one more `--override` file. It moves three pins
+(torch, torchvision, setuptools) and leaves the rest of the list as it is:
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python --index-strategy unsafe-best-match \
+  --override deploy/runpod/requirements-runpod-overrides.txt \
+  --override deploy/mac/requirements-mac-overrides.txt \
+  -r deploy/runpod/requirements-runpod.txt
+uv pip uninstall --python .venv/bin/python opencv-python
+uv pip install --python .venv/bin/python --reinstall --no-deps \
+  "$(grep '^opencv-python-headless==' deploy/runpod/requirements-runpod.txt)"
+SAM2_BUILD_CUDA=0 uv pip install --python .venv/bin/python --no-deps --no-build-isolation \
+  -r deploy/runpod/requirements-runpod-git.txt
+```
+
+Start the app with:
+
+```bash
+FRC_HOST=127.0.0.1 .venv/bin/python web/app.py
+```
+
+`web/start_all.sh` points the bumper reads at the local FRC Judge, which needs
+CUDA. This command leaves them on hosted Jev. `FRC_HOST=127.0.0.1`
+keeps the app, which has no login, off the network the laptop is on.
+
+What is different on a Mac, all automatic:
+
+- `web/device.py` picks the GPU. Every detector, the digit reader, the robot
+  embedders and the field keypoint model run on it and match the CPU's output.
+- Meta's SAM 3 package is written for CUDA. `web/field/sam3_mps.py` rewrites its
+  source in memory as Python imports it; the installed package is not changed.
+  It checks the pinned sam3 commit and stops with the module's name if the
+  package no longer fits.
+- SAM 3's state stays on the GPU whatever `SAM3_STATE_GPU_MIN_FREE_GB` says:
+  the CPU and GPU share one memory, so an offload only adds copies.
+
+These need CUDA and do not work on a Mac: SAM 3.1 (`SAM3_MULTIPLEX`),
+`SAM3_COMPILE`, `SAM3_PARALLEL_VIEWS`, the local FRC Judge and the local vLLM
+reader.
 
 On distributions that ship Tesseract without English data (Arch: install
 `tesseract-data-eng`), point `TESSDATA_PREFIX` at a directory holding
@@ -541,6 +592,7 @@ per-job override. The full list with defaults and notes is in
 | `ROBOT_EMBEDDER` | `s4` (our embedder, default) or `dinov3`. |
 | `AUTO_CALIB_ON_LOAD` | `1` (default) calibrates automatically when an event loads. |
 | `FRC_PORT` | Web server port (default 8004). |
+| `FRC_HOST` | Address the server listens on (default `0.0.0.0`, every network). The app has no login: use `127.0.0.1` on a laptop. |
 
 ## Project Structure
 

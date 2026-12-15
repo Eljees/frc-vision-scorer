@@ -1,0 +1,8 @@
+# uv --override file for Apple Silicon Macs, used on top of the pinned list in
+# deploy/runpod/requirements-runpod.txt (README, "Apple Silicon Macs").
+# Only these pins differ from the Linux install:
+# - torch 2.15: its Metal kernels run SAM 3's image network 2.9x faster than 2.10.
+# - setuptools: torch 2.15 needs >= 77.0.3, and sam3 needs pkg_resources (< 81).
+torch==2.15.0          # wheels need macOS 14 or later
+torchvision==0.29.2
+setuptools==80.9.0
