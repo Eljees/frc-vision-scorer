@@ -1012,8 +1012,8 @@ def _maybe_autocast(device: str):
     """
     try:
         import torch
-        ctx = torch.autocast(device if device.startswith("cuda") else "cpu",
-                             dtype=torch.bfloat16)
+        from web.device import autocast_device_type
+        ctx = torch.autocast(autocast_device_type(device), dtype=torch.bfloat16)
         with ctx:
             yield
     except ImportError:

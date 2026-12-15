@@ -90,19 +90,16 @@ class StudentReader:
 
     ``detect(images) -> [[(box, conf, colour)]]`` (one list per image, image
     pixels); ``read(crops, rosters, colours) -> [S1 result]``; ``close()``
-    drops the models and returns the CUDA cache. Raises on construction when
-    CUDA, the checkpoint or the detector weights are missing (the stage then
+    drops the models and returns the GPU cache. Raises on construction when
+    a GPU, the checkpoint or the detector weights are missing (the stage then
     falls back to Jev)."""
 
-    def __init__(self, device: Optional[str] = None, require_cuda: bool = True):
-        import torch
+    def __init__(self, device: Optional[str] = None, require_gpu: bool = True):
+        from web.device import best_device
         if device is None:
-            if not torch.cuda.is_available():
-                if require_cuda:
-                    raise RuntimeError("CUDA unavailable")
-                device = "cpu"
-            else:
-                device = "cuda"
+            device = best_device()
+            if device == "cpu" and require_gpu:
+                raise RuntimeError("no GPU available (CUDA or Apple)")
         from web.students.digit_reader import DigitReader
         from web.students.paths import BUMPER_WEIGHTS, MODELS
         ckpt = MODELS / "s1_digits.pt"
@@ -120,7 +117,7 @@ class StudentReader:
     def detect(self, images: Sequence[np.ndarray]) -> list:
         if not len(images):
             return []
-        dev = 0 if str(self.device).startswith("cuda") else "cpu"
+        dev = 0 if str(self.device).startswith("cuda") else self.device
         res = self.detector(list(images), conf=BUMPER_CONF, imgsz=DET_IMGSZ, device=dev,
                             verbose=False)
         out = []
@@ -139,9 +136,8 @@ class StudentReader:
         self.detector = self.s1 = None
         gc.collect()
         try:
-            import torch
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            from web.device import release_gpu_cache
+            release_gpu_cache()
         except Exception:
             pass
 

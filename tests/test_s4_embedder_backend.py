@@ -44,12 +44,13 @@ def test_resolve_s4_falls_back_without_checkpoint(monkeypatch, tmp_path):
     assert b == "dinov3" and "checkpoint missing" in why
 
 
-def test_resolve_s4_falls_back_without_cuda(monkeypatch, tmp_path):
+def test_resolve_s4_falls_back_without_a_gpu(monkeypatch, tmp_path):
     ck = tmp_path / "s4.pt"
     ck.write_bytes(b"x")
     monkeypatch.setattr(S4, "DEFAULT_CKPT", ck)
     import torch
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     b, why = E.resolve_embedder_backend("s4")
     assert b == "dinov3" and "CUDA" in why
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)

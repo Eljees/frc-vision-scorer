@@ -121,7 +121,9 @@ class YOLOPieceDetector:
             if not p.is_file():
                 raise FileNotFoundError(f"YOLO fuel weights not found: {p}")
             from ultralytics import YOLO
-            self._model = YOLO(str(p))
+
+            from web.device import place_detector
+            self._model = place_detector(YOLO(str(p)))
 
     def detect(
         self,
