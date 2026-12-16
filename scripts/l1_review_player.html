@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galileo 2025 · L1 review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1019;color:#f3f6ff;font:15px system-ui,sans-serif;padding:2vw 3vw}
+header,nav,.row,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:24px}h1{font-size:clamp(20px,2.1vw,36px);letter-spacing:-.035em;margin:4px 0}
+small,h2{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#9fadc5;font-weight:650}h2{margin:0 0 8px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px}
+video{display:block;width:100%;aspect-ratio:16/9;background:black}button,select{font:inherit;font-weight:550;background:#182234;color:#eef4ff;border:1px solid #36435a;padding:9px 14px;border-radius:6px;cursor:pointer}
+button:hover,select:hover,.step:hover{background:#283955}button:focus-visible,select:focus-visible{outline:2px solid #ffdb50}
+[aria-pressed=true]{color:#111723;background:#ffdc56;border-color:#ffdc56}
+.tools{margin-top:12px;gap:7px}.tools button,.tools select{font-size:13px}
+output,time{font:14px ui-monospace,monospace}output{margin-right:auto;color:#ffdb50}
+p{color:#b3c0d4;line-height:1.6;font-size:14px;max-width:830px}strong{color:#f3f6ff}
+#list{overflow:auto;max-height:calc(100vh - 205px);min-height:240px;scrollbar-width:thin}
+.step{display:grid;grid-template-columns:80px 83px 1fr;background:transparent;text-align:left;align-items:center;width:100%;padding:10px 6px;border:0;border-bottom:1px solid #253043;border-radius:0;font-size:13px}
+.blue{color:#62c9ff}.red{color:#ff8899}.step span:last-child{color:#b6c5dd;font-size:12px}
+.step.active{background:#333125;box-shadow:inset 3px 0 #ffdc56}
+#stats{margin:4px 0 14px;font-weight:600}
+@media(max-width:960px){main{grid-template-columns:1fr}#list{max-height:none}header{margin-bottom:12px}.step{grid-template-columns:1fr 1fr 1fr}}
+</style>
+<header><div><small>Galileo &nbsp; / &nbsp; 2025 REEFSCAPE</small><h1>L1 scoring review</h1></div><nav id="matches"></nav></header>
+<main><section><video controls preload="metadata" playsinline></video>
+<div class="tools"><output>00:00.0</output><button id="back">−3 s</button><button id="prev">−1 frame</button><button id="next">+1 frame</button>
+<select aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1× speed</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div>
+<p><strong>Yellow rings</strong> mark estimated L1 placements. <strong>Trough</strong> marks a persistent change, <strong>Patch + visit</strong> a smaller change supported by a robot visit, and <strong>Motion</strong> an inferred release near the indicated face. Motion can include misses.</p>
+<p>The lower strip compares cumulative candidates with the official final count, including autonomous. Times are elapsed video time. The original broadcast scoreboard is visible for reference.</p>
+</section><aside><h2>L1 candidates</h2><div id="stats"></div><div id="list"></div><p>Select an event to play from 2.5 seconds before the estimate.</p></aside></main>
+<script>
+const games=DATASET, $=s=>document.querySelector(s), v=$('video'), speed=$('select');
+const pad=n=>String(n).padStart(2,'0');
+function show(i){
+ const g=games[i]; v.pause();v.src=g.file; v.playbackRate=+speed.value;
+ [...$('#matches').children].forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)));
+ $('#stats').textContent=g.rows.length+' seen / '+g.total+' official';
+ $('#list').replaceChildren(...g.rows.map(r=>{
+  let b=document.createElement('button');b.className='step';b.dataset.time=r.Seconds;
+  let kind={'TROUGH':'Trough','PATCH + VISIT':'Patch + visit','MOTION':'Motion'}[r.Evidence];
+  b.innerHTML='<time>'+r['Video time']+'</time><span class="'+r.Alliance+'">'+r.Alliance.toUpperCase()+' '+r.Face+'</span><span>'+kind+'</span>';
+  b.onclick=()=>{v.currentTime=Math.max(0,+r.Seconds-2.5);v.play()};return b
+ }));$('#list').scrollTop=0;
+}
+games.forEach((g,i)=>{const b=document.createElement('button');b.textContent=g.label;b.onclick=()=>show(i);$('#matches').append(b)});
+v.ontimeupdate=()=>{let t=v.currentTime,k=Math.round(t*10);$('output').textContent=pad(Math.floor(k/600))+':'+pad(Math.floor(k/10)%60)+'.'+k%10;
+for(const b of $('#list').children)b.classList.toggle('active',t>=+b.dataset.time&&t<+b.dataset.time+2.4)};
+speed.onchange=()=>v.playbackRate=+speed.value;
+$('#back').onclick=()=>v.currentTime=Math.max(0,v.currentTime-3);
+for(const [id,n] of [['#prev',-1],['#next',1]])$(id).onclick=()=>{v.pause();v.currentTime=Math.max(0,v.currentTime+n*1001/30000)};
+show(0);
+</script></html>
