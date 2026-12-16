@@ -111,6 +111,8 @@ class Radar:
             base = self._render_base(footprints)
         self._base = base
         self._fuel_base: np.ndarray | None = None
+        self._cache_density = False
+        self._density_cache = None
         self._set_tones(base)
         # Optional scouted reference routes (e.g. Manta auto paths), precomputed
         # to pixels once — they are static for the whole match.
@@ -252,6 +254,11 @@ class Radar:
         self._fuel_base = img
         return self._fuel_base
 
+    def set_density_cache(self, enabled: bool) -> None:
+        """Retain at most one clean heatmap between adjacent frames."""
+        self._cache_density = enabled
+        self._density_cache = None
+
     def _draw_floor_fuel(self, img: np.ndarray, floor_fuel: dict) -> None:
         """Draw two-scale perceptual floor-fuel heatmap + tiered cluster contours.
 
@@ -264,7 +271,12 @@ class Radar:
             solid outline.
         """
         density = floor_fuel.get("density")
-        if density is not None:
+        # Density updates more slowly than pieces, clusters and robot trails.
+        # Cache only the clean field + heatmap, before drawing dynamic layers.
+        cache = self._density_cache if self._cache_density else None
+        if density is not None and cache is not None and np.array_equal(density, cache[0]):
+            img[:] = cache[1]
+        elif density is not None:
             d = np.clip(np.asarray(density, np.float32), 0.0, 1.0)
             x0, y1 = self.field_to_pixel((0.0, 0.0))
             x1, y0 = self.field_to_pixel((self.L, self.W))
@@ -314,6 +326,10 @@ class Radar:
                 img[iy0:iy1, ix0:ix1] = np.clip(
                     roi * (1.0 - alpha) + heat * alpha, 0, 255
                 ).astype(np.uint8)
+
+            if self._cache_density:
+                # Snapshot the grid as the tracker can mutate it in place.
+                self._density_cache = (np.array(density, copy=True), img.copy())
 
         for c in floor_fuel.get("clusters") or ():
             pts = c.get("contour_m") or ()

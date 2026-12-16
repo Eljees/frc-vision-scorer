@@ -57,8 +57,9 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
 from dataclasses import dataclass, replace as dataclass_replace
 from pathlib import Path
@@ -154,8 +155,10 @@ from web.field.detect_schema import (
     select_gap_fills,
 )
 from web.field.selective_prop import SelectiveConfig
+from web.field.process_views import EXTRA_GPU_GIB, ViewProcess, ViewRequest, process_limit
 from web.field.parallel_views import call_on_cuda_stream, serialized
-from web.analysis_prefetch import MISS as _PREFETCH_MISS
+from web import video_io
+from web.analysis_prefetch import MISS as _PREFETCH_MISS, read_sampled_frame
 from web.field.hard_negatives import HardNegativeLogger
 from web.field.detection_archive import DetectionArchive
 from web.field.hardneg_miner import mine_hard_negatives
@@ -2029,62 +2032,7 @@ class InferenceJob:
         # Model and tracking. SP2 replaced ByteTrack + DINOv2 re-ID with the
         # field-space FieldTracker (built in process_video once the calibration
         # loads), so neither the ByteTracker nor the embedder is instantiated here.
-        self.model = YOLO(str(MODEL_PATH))
-        self.main_det_imgsz = _infer_det_imgsz(MODEL_PATH, "FRC_MAIN_DET_IMGSZ")
-        self.bumper_model = None
-        self.det_schema = None
-        self.bumper_class_names = None  # /api/status; outlives _release_gpu
-        if BUMPER_MODEL_PATH.exists():
-            if BUMPER_MODEL_PATH.resolve() == MODEL_PATH.resolve():
-                # Unified 5-class detector: share one GPU instance for both
-                # fuel/hub/robot and red/blue bumper detection.
-                self.bumper_model = self.model
-            else:
-                self.bumper_model = YOLO(str(BUMPER_MODEL_PATH))
-            self.det_schema = DetectionSchema.from_names(self.bumper_model.names)
-            self.bumper_class_names = dict(self.bumper_model.names)
-            print(
-                f"[detect] bumper model={BUMPER_MODEL_PATH.parent.parent.name}/{BUMPER_MODEL_PATH.name} "
-                f"unified={self.bumper_model is self.model and self.det_schema.is_unified} "
-                f"imgsz={self.main_det_imgsz or 'default'} "
-                f"classes={self.bumper_model.names} "
-                f"robots={self.det_schema.robot_class_color}"
-            )
-        else:
-            print(
-                f"[detect] bumper model not found at {BUMPER_MODEL_PATH}; "
-                "falling back to existing model robot detections with unknown color"
-            )
-
-        self.corner_model = None
-        self.corner_det_schema = None
-        self.corner_det_imgsz = None
-        if CORNER_MODEL_PATH is not None and CORNER_MODEL_PATH.exists():
-            if CORNER_MODEL_PATH.resolve() == MODEL_PATH.resolve():
-                self.corner_model = self.model
-            else:
-                self.corner_model = YOLO(str(CORNER_MODEL_PATH))
-            self.corner_det_schema = DetectionSchema.from_names(self.corner_model.names)
-            self.corner_det_imgsz = _infer_det_imgsz(
-                CORNER_MODEL_PATH, "FRC_CORNER_DET_IMGSZ"
-            )
-            print(
-                f"[detect] corner model={CORNER_MODEL_PATH.parent.parent.name}/{CORNER_MODEL_PATH.name} "
-                f"imgsz={self.corner_det_imgsz or 'default'} "
-                f"classes={self.corner_model.names}"
-            )
-
-        # Resolve the whole-robot class ID once
-        self.whole_robot_class_id = 1
-        if self.det_schema is not None:
-            for cid, col in self.det_schema.robot_class_color.items():
-                if col is None:
-                    self.whole_robot_class_id = cid
-                    break
-        # Person detector for occlusion reasoning (run per processed frame, classes=[0]).
-        # Absolute path so it doesn't depend on CWD (a bare name would trigger a
-        # hub auto-download attempt for a non-existent release).
-        self.person_model = YOLO(str(PROJECT_ROOT / "yolo26n.pt"))
+        self._load_detectors()
 
         # Field-space tracking — bound to the loaded event/camera calibration.
         # Snapshot the active event key at construction; calibration + field model
@@ -2108,6 +2056,7 @@ class InferenceJob:
         self.user_seed_zones = []
         self.field_tracker: Optional[FieldTracker] = None
         self.radar: Optional[Radar] = None
+        self._analysis_pool = None
         self._radar_trails: dict = {}   # slot_id -> deque of recent filtered positions
         self._floor_fuel_tracker = None
         self._floor_fuel_frames: list = []
@@ -2360,6 +2309,74 @@ class InferenceJob:
             DetectionArchive(str(UPLOAD_DIR / f"detections_{self.job_id}.jsonl"))
             if self.config.detection_archive else DetectionArchive(None)
         )
+
+    @classmethod
+    def view_detector(cls, config, field_model):
+        """Detector-only context for a child. No job files, sockets or DB."""
+        detector = cls.__new__(cls)
+        detector.config = config
+        detector.field_model = field_model
+        detector.field_dims = (field_model.length_m, field_model.width_m)
+        detector._load_detectors()
+        return detector
+
+    def _load_detectors(self):
+        self.model = YOLO(str(MODEL_PATH))
+        self.main_det_imgsz = _infer_det_imgsz(MODEL_PATH, "FRC_MAIN_DET_IMGSZ")
+        self.bumper_model = None
+        self.det_schema = None
+        self.bumper_class_names = None  # /api/status; outlives _release_gpu
+        if BUMPER_MODEL_PATH.exists():
+            if BUMPER_MODEL_PATH.resolve() == MODEL_PATH.resolve():
+                # Unified 5-class detector: share one GPU instance for both
+                # fuel/hub/robot and red/blue bumper detection.
+                self.bumper_model = self.model
+            else:
+                self.bumper_model = YOLO(str(BUMPER_MODEL_PATH))
+            self.det_schema = DetectionSchema.from_names(self.bumper_model.names)
+            self.bumper_class_names = dict(self.bumper_model.names)
+            print(
+                f"[detect] bumper model={BUMPER_MODEL_PATH.parent.parent.name}/{BUMPER_MODEL_PATH.name} "
+                f"unified={self.bumper_model is self.model and self.det_schema.is_unified} "
+                f"imgsz={self.main_det_imgsz or 'default'} "
+                f"classes={self.bumper_model.names} "
+                f"robots={self.det_schema.robot_class_color}"
+            )
+        else:
+            print(
+                f"[detect] bumper model not found at {BUMPER_MODEL_PATH}; "
+                "falling back to existing model robot detections with unknown color"
+            )
+
+        self.corner_model = None
+        self.corner_det_schema = None
+        self.corner_det_imgsz = None
+        if CORNER_MODEL_PATH is not None and CORNER_MODEL_PATH.exists():
+            if CORNER_MODEL_PATH.resolve() == MODEL_PATH.resolve():
+                self.corner_model = self.model
+            else:
+                self.corner_model = YOLO(str(CORNER_MODEL_PATH))
+            self.corner_det_schema = DetectionSchema.from_names(self.corner_model.names)
+            self.corner_det_imgsz = _infer_det_imgsz(
+                CORNER_MODEL_PATH, "FRC_CORNER_DET_IMGSZ"
+            )
+            print(
+                f"[detect] corner model={CORNER_MODEL_PATH.parent.parent.name}/{CORNER_MODEL_PATH.name} "
+                f"imgsz={self.corner_det_imgsz or 'default'} "
+                f"classes={self.corner_model.names}"
+            )
+
+        # Resolve the whole-robot class ID once
+        self.whole_robot_class_id = 1
+        if self.det_schema is not None:
+            for cid, col in self.det_schema.robot_class_color.items():
+                if col is None:
+                    self.whole_robot_class_id = cid
+                    break
+        # Person detector for occlusion reasoning (run per processed frame, classes=[0]).
+        # Absolute path so it doesn't depend on CWD (a bare name would trigger a
+        # hub auto-download attempt for a non-existent release).
+        self.person_model = YOLO(str(PROJECT_ROOT / "yolo26n.pt"))
 
     def extract_team_numbers(self, frame: np.ndarray) -> None:
         """Extract team numbers from scoreboard using OCR on early frame"""
@@ -3126,6 +3143,7 @@ class InferenceJob:
                 # Phase A silences per-call errors; surface the first once.
                 if not err_state["warned"]:
                     err_state["warned"] = True
+                    self.view_error = f"detector: {e}"
                     print(f"  [selective] detect_fn error view={view.name} "
                           f"idx={local_idx}: {e}")
                 return []
@@ -3156,20 +3174,19 @@ class InferenceJob:
             except Exception as e:
                 if not err_state["warned"]:
                     err_state["warned"] = True
+                    self.view_error = f"embedder: {e}"
                     print(f"  [selective] embed_frame_fn error "
                           f"(further errors suppressed): {e}")
                 return [None] * len(boxes)
 
         return embed_frame_fn
 
-    def _build_parallel_view_trackers(self, make_tracker, device: str) -> list:
-        """sam3_parallel_views: build the EXTRA SAM3 trackers (one per
-        additional concurrently-propagated view) after the primary tracker
-        is resident. Returns [] — the sequential path — when the knob caps
-        at one view, the device isn't CUDA, free VRAM can't hold another
-        predictor + session (web/field/parallel_views.plan_parallel_views),
-        or the first extra build fails. Runs on the model-load worker
-        thread."""
+    def _build_parallel_view_trackers(self, make_tracker, device: str, *,
+                                      process_kwargs=None) -> list:
+        """Plan extra slots after the primary tracker is resident. Thread
+        slots build predictors here. Process slots start in the dispatcher
+        so a stopped frame export cannot orphan a CUDA process. An empty
+        list selects the sequential path."""
         from web.field.parallel_views import plan_parallel_views
 
         n_views = len(getattr(self, "views", None) or [])
@@ -3182,12 +3199,30 @@ class InferenceJob:
                 print(f"  [SAM3] parallel views: VRAM probe failed ({e})")
         else:
             n_views = min(n_views, 1)  # never parallel off-GPU
+        limit = self.config.sam3_parallel_max
+        if process_kwargs is not None:
+            from web.cpu_budget import available_memory_bytes, effective_cpu_count
+            cpus = effective_cpu_count()
+            available = available_memory_bytes()
+            limit = process_limit(limit, cpus, available)
+            ram = "unknown" if available is None else f"{available / 2**30:.1f} GiB"
+            print(f"  [SAM3] process budget: {cpus} CPUs, {ram} available RAM, "
+                  f"at most {limit} view(s)")
         n, reason = plan_parallel_views(
-            n_views, self.config.sam3_parallel_max, free_bytes,
-            self.config.sam3_chunk_frames)
+            n_views, limit, free_bytes, self.config.sam3_chunk_frames,
+            extra_worker_gib=EXTRA_GPU_GIB if process_kwargs is not None else 0.0)
         if n < 2:
             print(f"  [SAM3] parallel views: falling back to sequential — {reason}")
             return []
+        if process_kwargs is not None:
+            # Defer spawning until the dispatcher owns cleanup. The primary
+            # is already loaded and can retry any failed view.
+            threads = max(1, cpus // n)
+            kwargs = dict(process_kwargs)
+            kwargs["frame_load_workers"] = min(threads, kwargs["frame_load_workers"])
+            print(f"  [SAM3] process views: {n} slots, {cpus} effective CPUs ({reason})")
+            return [ViewProcess(kwargs, self.config, self.field_model,
+                                self.embed_backend, threads) for _ in range(n - 1)]
         extras = []
         for _ in range(n - 1):
             try:
@@ -3259,41 +3294,7 @@ class InferenceJob:
                 # stats print / color assignment must surface as a real error
                 # rather than trip a spurious [selective] FALLBACK plus a wasted
                 # full-uniform re-run of the whole view.
-                stats = getattr(mask_tracker, "selective_stats", None) or {}
-                frames = stats.get("frames", 0)
-                sam_frames = stats.get("sam_frames", 0)
-                pct = 100.0 * sam_frames / max(frames, 1)
-                print(f"  [selective] view={view.name}: frames={frames} "
-                      f"windows={stats.get('windows', 0)} "
-                      f"sam_frames={sam_frames} ({pct:.0f}% of uniform) "
-                      f"outcomes={stats.get('outcomes', {})} "
-                      f"renames={stats.get('renames', 0)} "
-                      f"skipped={stats.get('skipped', 0)} "
-                      f"episodes={stats.get('episodes', 0)} "
-                      f"dropped={stats.get('dropped_windows', 0)}"
-                      + (f" trig={stats['triggers']}"
-                         if stats.get("triggers") else "")
-                      + (f" coast={stats['coast']}"
-                         if stats.get("coast") is not None else "")
-                      + (f" app={stats['app']}"
-                         if stats.get("app") is not None else "")
-                      + (f" seg={stats['segmented']}"
-                         if stats.get("segmented") is not None else ""))
-                # Selective mode never uses the prompt-seed identity space, so
-                # REPLACE (not merge) the per-view color dict that was pre-seeded
-                # with prompt-order {i+1: color} at ~app.py:6124. Merging only
-                # non-None colors would leave a TBD oid whose color is None
-                # sitting on a DIFFERENT physical robot's prompt-seed color at
-                # the colliding integer key, and evidence_build (~app.py:7024,
-                # ``.get(obj_id) or "unknown"``) would then read a confident-but-
-                # wrong red/blue instead of "unknown". Keeping the tracker's None
-                # values makes those oids read back as "unknown". A fresh dict is
-                # assigned — NOT the object_metadata reference captured into
-                # track_kwargs at ~app.py:6538 — so the uniform fallback path
-                # stays byte-identical.
-                obj_colors = getattr(
-                    mask_tracker, "selective_obj_colors", None) or {}
-                self.tracker_obj_color[view.name] = dict(obj_colors)
+                self._record_selective_view(mask_tracker, view)
         if view_tracks is None:
             view_tracks = await _in_thread(
                 mask_tracker.track, **track_kwargs)
@@ -3303,6 +3304,73 @@ class InferenceJob:
         print(f"  [{self.tracker_tag}] View {view.name}: propagated {n} frames "
               f"in {elapsed:.2f}s ({elapsed / max(1, n) * 1000:.1f} ms/frame)")
         return view_tracks
+
+    def _record_selective_view(self, mask_tracker, view):
+        stats = getattr(mask_tracker, "selective_stats", None) or {}
+        frames = stats.get("frames", 0)
+        sam_frames = stats.get("sam_frames", 0)
+        pct = 100.0 * sam_frames / max(frames, 1)
+        print(f"  [selective] view={view.name}: frames={frames} "
+              f"windows={stats.get('windows', 0)} "
+              f"sam_frames={sam_frames} ({pct:.0f}% of uniform) "
+              f"outcomes={stats.get('outcomes', {})} "
+              f"renames={stats.get('renames', 0)} "
+              f"skipped={stats.get('skipped', 0)} "
+              f"episodes={stats.get('episodes', 0)} "
+              f"dropped={stats.get('dropped_windows', 0)}"
+              + (f" trig={stats['triggers']}"
+                 if stats.get("triggers") else "")
+              + (f" coast={stats['coast']}"
+                 if stats.get("coast") is not None else "")
+              + (f" app={stats['app']}"
+                 if stats.get("app") is not None else "")
+              + (f" seg={stats['segmented']}"
+                 if stats.get("segmented") is not None else ""))
+        # Selective mode never uses the prompt-seed identity space, so
+        # REPLACE (not merge) the per-view color dict that was pre-seeded
+        # with prompt-order {i+1: color} at ~app.py:6124. Merging only
+        # non-None colors would leave a TBD oid whose color is None
+        # sitting on a DIFFERENT physical robot's prompt-seed color at
+        # the colliding integer key, and evidence_build (~app.py:7024,
+        # ``.get(obj_id) or "unknown"``) would then read a confident-but-
+        # wrong red/blue instead of "unknown". Keeping the tracker's None
+        # values makes those oids read back as "unknown". A fresh dict is
+        # assigned — NOT the object_metadata reference captured into
+        # track_kwargs at ~app.py:6538 — so the uniform fallback path
+        # stays byte-identical.
+        obj_colors = getattr(
+            mask_tracker, "selective_obj_colors", None) or {}
+        self.tracker_obj_color[view.name] = dict(obj_colors)
+
+    async def _run_process_view(self, tracker, par, request, progress_cb, run_local):
+        """Use the primary for its own view and serialized retries only."""
+        if isinstance(tracker, ViewProcess):
+            start = time.perf_counter()
+            try:
+                tracks, rows = await asyncio.to_thread(
+                    tracker.run, request, progress_cb, lambda: self._stopped)
+            except TrackStopped:
+                raise
+            except Exception as exc:
+                await asyncio.to_thread(tracker.close, abort=True)
+                print(f"  [SAM3] process view {request.view.name} failed: {exc}; "
+                      "retrying on primary")
+                self.timings["sam_view_retries"] = self.timings.get("sam_view_retries", 0) + 1
+            else:
+                for row in rows:
+                    self.detection_archive.record(*row)
+                self._record_selective_view(tracker, request.view)
+                elapsed = time.perf_counter() - start
+                self.timings["sam3_tracking"] = self.timings.get("sam3_tracking", 0.0) + elapsed
+                print(f"  [SAM3] process view {request.view.name}: "
+                      f"propagated {len(tracks)} frames in {elapsed:.2f}s")
+                return tracks
+        async with par.primary_lock:
+            # A retry may have waited behind the main camera. Leave via
+            # the tracker's clean stop path if the job stopped meanwhile.
+            if self._stopped:
+                raise TrackStopped()
+            return await run_local(par.primary)
 
     async def _track_views_parallel(self, track_one_view, trackers, export_pct: float):
         """sam3_parallel_views dispatcher: propagate the camera views
@@ -3324,6 +3392,11 @@ class InferenceJob:
         views = list(self.views)
         names = [v.name for v in views]
         trackers = list(trackers)[:max(1, len(views))]
+        processes = [w for w in trackers if isinstance(w, ViewProcess)]
+        primary = trackers[0]
+        primary_lock = asyncio.Lock() if processes else None
+        if processes:
+            self.timings["sam_view_processes"] = len(trackers)
         cuda = torch.cuda.is_available()
         use_streams = bool(self.config.sam3_parallel_streams) and cuda
         streams = [torch.cuda.Stream() if use_streams else None for _ in trackers]
@@ -3344,14 +3417,21 @@ class InferenceJob:
             tracker, stream = worker
             return track_one_view(view_idx, view, tracker, SimpleNamespace(
                 diag=diags[view.name], lock=lock, stream=stream,
-                progress=progress))
+                progress=progress, primary=primary, primary_lock=primary_lock))
 
         t0 = time.perf_counter()
         try:
+            for process in processes:
+                try:
+                    process.start()
+                except Exception as e:
+                    print(f"  [SAM3] worker start failed, will use primary: {e}")
             await run_views_concurrently(
                 list(enumerate(views)), run_one, list(zip(trackers, streams)),
                 before_start=self._raise_if_stopped)
         finally:
+            if processes:
+                await asyncio.gather(*(asyncio.to_thread(w.close) for w in processes))
             for name in names:
                 self.identity_diagnostics.absorb(diags[name])
             for d, keys in zip(view_dicts, pre_keys):
@@ -3389,15 +3469,16 @@ class InferenceJob:
         video_path = str(self.video_path)
 
         def read_frames():
-            # The loop's decode, verbatim: seek once to the first analysis
-            # frame, read forward, keep the analysis frames.
+            # Seek once. Unused frames can skip BGR conversion here. The
+            # analysis loop itself still needs intervening frames for fuel.
             want = set(frames)
             cap_pf = cv2.VideoCapture(video_path)
             try:
                 cap_pf.set(cv2.CAP_PROP_POS_FRAMES, frames[0])
                 fpos = frames[0]
                 while fpos <= frames[-1]:
-                    ok, fr = cap_pf.read()
+                    ok, fr = read_sampled_frame(
+                        cap_pf, fpos in want, getattr(self.config, "sam3_view_processes", False))
                     if not ok:
                         break
                     if fpos in want:
@@ -3889,7 +3970,16 @@ class InferenceJob:
         mask = build_background(frames, self._bumper_colour_thresholds())
         return mask, len(frames), time.perf_counter() - t0
 
-    async def _setup_bumper_colour_read(self) -> None:
+    def _prefetch_bumper_background(self):
+        """Start just the independent video pass. Commit its result after SAM."""
+        if self._bumper_colour_mode() == "off" or getattr(self, "_main_sliced", False):
+            return None
+        view = self._bumper_colour_main_view()
+        if view is None or view.calibration is None:
+            return None
+        return asyncio.create_task(asyncio.to_thread(self._build_bumper_colour_background))
+
+    async def _setup_bumper_colour_read(self, background_task=None) -> None:
         """Once per job, before the early seed update: background mask + stats.
         A failure disables the read for this job (pipeline colours untouched)."""
         from web.field.bumper_colour import BumperColourStats
@@ -3912,8 +4002,12 @@ class InferenceJob:
             await self._setup_bumper_colour_read_sliced(mode)
             return
         try:
-            mask, n, secs = await asyncio.to_thread(
-                self._build_bumper_colour_background)
+            if background_task is None:
+                mask, n, secs = await asyncio.to_thread(self._build_bumper_colour_background)
+            else:
+                started = time.perf_counter()
+                mask, n, secs = await background_task
+                self.timings["video_io.background_wait_s"] = round(time.perf_counter() - started, 3)
         except Exception as e:
             await self._warn_degraded(
                 "bumper_color_read",
@@ -6579,6 +6673,81 @@ class InferenceJob:
             break
         return mask
 
+    def _start_parallel_analysis(self):
+        """Share one worker between floor tracking and drawing the radar."""
+        if not self.config.parallel_analysis:
+            return
+        from web.cpu_budget import effective_cpu_count
+        cpus = effective_cpu_count()
+        if cpus < 4:
+            print(f"  [analysis] staying serial ({cpus} CPUs, need 4)")
+            return
+        # OpenCV and NumPy release the GIL. Keep mutable tracker state in
+        # this process, with at most one outstanding task for the current frame.
+        self._analysis_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analysis")
+        if self.radar is not None:
+            self.radar.set_density_cache(True)
+        self.timings["analysis_workers"] = 2  # analysis loop plus the worker
+        print(f"  [analysis] overlapping floor/launch and radar/cameras ({cpus} CPUs)")
+
+    def _stop_parallel_analysis(self):
+        pool = getattr(self, "_analysis_pool", None)
+        if pool is not None:
+            pool.shutdown(wait=True)
+            self._analysis_pool = None
+            if self.radar is not None:
+                self.radar.set_density_cache(False)
+
+    def _prepare_radar(self, track_outs, rec):
+        """Update trails and capture this frame's inputs on the analysis thread."""
+        radar_tracks = []
+        radar_seen_slots = set()
+        for t in track_outs:
+            if t.state == "empty":
+                continue
+            radar_seen_slots.add(t.slot_id)
+            trail = self._radar_trails.setdefault(t.slot_id, deque(maxlen=16))
+            trail.append(t.pos)
+            slot_track = self._get_slot_track_if_exists(t.slot_id)
+            team = slot_track.team_number if slot_track is not None else None
+            radar_tracks.append(RadarTrack(
+                pos=t.pos, alliance=t.alliance,
+                team=team or self._slot_label(t.slot_id),
+                slot_id=t.slot_id, state=t.state,
+                corner_only=t.corner_only, trail=tuple(trail)))
+            if rec is not None:
+                rec["radar"].append({
+                    "slot": self._slot_label(t.slot_id), "alliance": t.alliance,
+                    "pos": [float(t.pos[0]), float(t.pos[1])], "state": t.state,
+                    "corner_only": bool(t.corner_only),
+                    "trail": [[float(p[0]), float(p[1])] for p in trail],
+                    # blind_zone_coast: coasting held in a camera blind zone.
+                    **({"blind": True}
+                       if (t.state == "coasting" and getattr(self, "_blind_zones", None)
+                           and (self._occ or {}).get(t.slot_id, {}).get("blind"))
+                       else {})})
+        # A slot that vanished re-seeds its trail from scratch.
+        for sid in list(self._radar_trails):
+            if sid not in radar_seen_slots:
+                del self._radar_trails[sid]
+        _ff_payload = (
+            self._floor_fuel_tracker.radar_payload()
+            if getattr(self, "_floor_fuel_tracker", None) is not None
+            else None
+        )
+        _ff_launches = (
+            self._fuel_launch_detector.active_radar_actions()
+            if getattr(self, "_fuel_launch_detector", None) is not None
+            else None
+        )
+        return partial(
+            self.radar.render,
+            radar_tracks,
+            floor_fuel=_ff_payload,
+            pieces=(_ff_payload.get("pieces") if _ff_payload else None),
+            launches=_ff_launches,
+        )
+
     def _live_hud(self, overhead_frame, frame, detections, tracked_robot_boxes, track_outs,
                   per_camera, fused, frame_num, draw_line: Optional[dict] = None) -> np.ndarray:
         """The live HUD frame: main view (wireframe, hub/ball boxes, robots,
@@ -6594,6 +6763,9 @@ class InferenceJob:
                        main=[], corners={}, hubs=[], hub_boxes=[], radar=[])
             if flags.ball_boxes:
                 rec["ball_boxes"] = []
+        render_radar = self._prepare_radar(track_outs, rec)
+        pool = getattr(self, "_analysis_pool", None)
+        radar_task = pool.submit(render_radar) if pool is not None else None
         annotated_frame = overhead_frame.copy()
         # Optional verification pass: lay the reprojected field wireframe down
         # first so robot/ball/hub HUD draws on top of it (and it's baked into
@@ -6670,53 +6842,6 @@ class InferenceJob:
         # OCR score regions, so the user can verify placement.
         hud_draw.draw_ocr_regions(annotated_frame, self.ocr_regions)
 
-        # Radar + corner camera HUD panels live in a dashboard below the video.
-        radar_tracks = []
-        radar_seen_slots = set()
-        for t in track_outs:
-            if t.state == "empty":
-                continue
-            radar_seen_slots.add(t.slot_id)
-            trail = self._radar_trails.setdefault(t.slot_id, deque(maxlen=16))
-            trail.append(t.pos)
-            slot_track = self._get_slot_track_if_exists(t.slot_id)
-            team = slot_track.team_number if slot_track is not None else None
-            radar_tracks.append(RadarTrack(
-                pos=t.pos, alliance=t.alliance,
-                team=team or self._slot_label(t.slot_id),
-                slot_id=t.slot_id, state=t.state,
-                corner_only=t.corner_only, trail=tuple(trail)))
-            if rec is not None:
-                rec["radar"].append({
-                    "slot": self._slot_label(t.slot_id), "alliance": t.alliance,
-                    "pos": [float(t.pos[0]), float(t.pos[1])], "state": t.state,
-                    "corner_only": bool(t.corner_only),
-                    "trail": [[float(p[0]), float(p[1])] for p in trail],
-                    # blind_zone_coast: coasting held in a camera blind zone.
-                    **({"blind": True}
-                       if (t.state == "coasting" and getattr(self, "_blind_zones", None)
-                           and (self._occ or {}).get(t.slot_id, {}).get("blind"))
-                       else {})})
-        # A slot that vanished re-seeds its trail from scratch.
-        for sid in list(self._radar_trails):
-            if sid not in radar_seen_slots:
-                del self._radar_trails[sid]
-        _ff_payload = (
-            self._floor_fuel_tracker.radar_payload()
-            if getattr(self, "_floor_fuel_tracker", None) is not None
-            else None
-        )
-        _ff_launches = (
-            self._fuel_launch_detector.active_radar_actions()
-            if getattr(self, "_fuel_launch_detector", None) is not None
-            else None
-        )
-        radar_img = self.radar.render(
-            radar_tracks,
-            floor_fuel=_ff_payload,
-            pieces=(_ff_payload.get("pieces") if _ff_payload else None),
-            launches=_ff_launches,
-        )
         # One panel per physical corner camera (camera_segments: the slice active
         # at this frame), recorded under the camera's name.
         camera_panels = [
@@ -6726,6 +6851,7 @@ class InferenceJob:
                                moving=self._camera_in_gap(_cam_of(v), frame_num))
             for v in self._panel_views(frame_num)
         ]
+        radar_img = radar_task.result() if radar_task is not None else render_radar()
         return hud_draw.compose(annotated_frame, radar_img, camera_panels)
 
     def _init_floor_fuel(self) -> None:
@@ -6942,6 +7068,7 @@ class InferenceJob:
         tr = getattr(self, "_floor_fuel_tracker", None)
         if tr is None or frame is None:
             return
+        tracking = None
         try:
             t_s = float(frame_num) / float(self.video_fps or 30.0)
             view_frames = {}
@@ -7003,6 +7130,21 @@ class InferenceJob:
             # Step oriented inter-field shooting/passing detector on the same crops
             ldet = getattr(self, "_fuel_launch_detector", None)
             active_launches = []
+
+            def track_floor():
+                with stage("loop.floor_fuel/tracker"):
+                    return tr.update(
+                        frame_num=frame_num, t_s=t_s, view_frames=view_frames,
+                        robot_boxes=rboxes, person_boxes=self._floor_fuel_persons,
+                        robot_positions_m=rpos, t_match=t_match, period=period,
+                        remaining=remaining,
+                    )
+
+            # Both detectors read the same crops and boxes but own separate
+            # state. Join before attaching launches or advancing either tracker.
+            pool = getattr(self, "_analysis_pool", None)
+            if pool is not None and ldet is not None:
+                tracking = pool.submit(track_floor)
             if ldet is not None:
                 _t_ff = time.perf_counter()
                 roster_al = {
@@ -7123,13 +7265,11 @@ class InferenceJob:
                     self._high_hz_was_active = now_active
                 stage_add("loop.floor_fuel/airborne", time.perf_counter() - _t_ff)
 
-            with stage("loop.floor_fuel/tracker"):
-                snap = tr.update(
-                    frame_num=frame_num, t_s=t_s, view_frames=view_frames,
-                    robot_boxes=rboxes, person_boxes=self._floor_fuel_persons,
-                    robot_positions_m=rpos, t_match=t_match, period=period,
-                    remaining=remaining,
-                )
+            if tracking is None:
+                snap = track_floor()
+            else:
+                with stage("loop.floor_fuel/tracker_wait"):
+                    snap = tracking.result()
             if snap is not None:
                 snap["launches"] = active_launches
                 self._floor_fuel_frames.append(snap)
@@ -7144,6 +7284,10 @@ class InferenceJob:
             if not getattr(self, "_floor_fuel_err_logged", False):
                 self._floor_fuel_err_logged = True
                 print(f"  [floor-fuel] step error (further errors suppressed): {e}")
+        finally:
+            # A launch failure must not let the worker race the next frame.
+            if tracking is not None and not tracking.done():
+                wait((tracking,))
 
     async def _flush_floor_fuel_warnings(self) -> None:
         """Raise _step_floor_fuel's pending errors as the floor_fuel
@@ -10897,6 +11041,8 @@ class InferenceJob:
     async def process_video(self) -> None:
         """Main video processing pipeline"""
         cap = None
+        background_task = None
+        io_workers = video_io.worker_count(getattr(self.config, "parallel_video_io", False))
         # A/B provenance: knobs differing from code defaults (env or per-job).
         _nd = self.config.non_defaults()
         print(f"  [config] {_nd if _nd else 'all defaults'}")
@@ -11310,25 +11456,27 @@ class InferenceJob:
                                 _frame_load_workers = min(16, effective_cpu_count())
                             if _frame_load_workers <= 1:
                                 _frame_load_workers = 0
+                            _sam3_kwargs = dict(
+                                checkpoint=SAM3_CHECKPOINT,
+                                device=device,
+                                offload_video_to_cpu=offload_vid,
+                                offload_state_to_cpu=offload_st,
+                                compile_model=(self.config.sam3_compile and device == "cuda"),
+                                max_objects=max(MAX_TRACKED_ROBOTS * 3, 20),
+                                use_fa3=SAM3_USE_FA3,
+                                chunk_frames=self.config.sam3_chunk_frames,
+                                multiplex=self.config.sam3_multiplex,
+                                skip_detector_heads=self.config.sam3_skip_detector_heads,
+                                retire_culled=self.config.sam3_retire_culled,
+                                frame_load_workers=_frame_load_workers,
+                                # Boundary re-seed freshness (tracked
+                                # frames, 5-fps reference) at track fps.
+                                reseed_max_age=self._scale_frames(
+                                    SAM3_RESEED_MAX_AGE),
+                            )
+
                             def _make_sam3_tracker():
-                                return Sam3FieldTracker(
-                                    checkpoint=SAM3_CHECKPOINT,
-                                    device=device,
-                                    offload_video_to_cpu=offload_vid,
-                                    offload_state_to_cpu=offload_st,
-                                    compile_model=(self.config.sam3_compile and device == "cuda"),
-                                    max_objects=max(MAX_TRACKED_ROBOTS * 3, 20),
-                                    use_fa3=SAM3_USE_FA3,
-                                    chunk_frames=self.config.sam3_chunk_frames,
-                                    multiplex=self.config.sam3_multiplex,
-                                    skip_detector_heads=self.config.sam3_skip_detector_heads,
-                                    retire_culled=self.config.sam3_retire_culled,
-                                    frame_load_workers=_frame_load_workers,
-                                    # Boundary re-seed freshness (tracked
-                                    # frames, 5-fps reference) at track fps.
-                                    reseed_max_age=self._scale_frames(
-                                        SAM3_RESEED_MAX_AGE),
-                                )
+                                return Sam3FieldTracker(**_sam3_kwargs)
 
                             tracker = _make_sam3_tracker()
                             detail = (
@@ -11364,11 +11512,14 @@ class InferenceJob:
                         # sam3_parallel_views (default OFF): extra predictors,
                         # one per additional concurrent view, sized against the
                         # free VRAM left after the primary tracker + embedder.
+                        use_processes = (self.config.sam3_view_processes
+                                         and self.config.selective_mask_prop)
                         if (self.tracking_backend == "sam3"
-                                and self.config.sam3_parallel_views):
+                                and (self.config.sam3_parallel_views or use_processes)):
                             self._sam3_extra_trackers = \
                                 self._build_parallel_view_trackers(
-                                    _make_sam3_tracker, device)
+                                    _make_sam3_tracker, device,
+                                    process_kwargs=_sam3_kwargs if use_processes else None)
                         self.timings["model_load"] = self.timings.get("model_load", 0.0) + (time.perf_counter() - _t_load)
                         return tracker, detail, embedder
 
@@ -11516,7 +11667,11 @@ class InferenceJob:
                 export_t0 = time.perf_counter()
                 exported = 0
                 cap_pre = cv2.VideoCapture(str(self.video_path))
+                writer = None
                 try:
+                    if io_workers:
+                        writer = video_io.FrameWriter(io_workers)
+                        self.timings["video_io.export_workers"] = io_workers
                     first_export_frame = all_frames[0]
                     export_frame_set = set(all_frames)
                     cap_pre.set(cv2.CAP_PROP_POS_FRAMES, first_export_frame)
@@ -11524,7 +11679,8 @@ class InferenceJob:
                     local_idx = 0
                     last_export_frame = all_frames[-1]
                     while fpos <= last_export_frame:
-                        ok, fr = cap_pre.read()
+                        ok, fr = read_sampled_frame(
+                            cap_pre, fpos in export_frame_set, self.config.sam3_view_processes)
                         if not ok:
                             break
                         if fpos in export_frame_set:
@@ -11549,12 +11705,12 @@ class InferenceJob:
                                     top_crop_px = int(crop.shape[0] * top_crop_frac) if top_crop_frac > 0 else 0
                                     if top_crop_px > 0:
                                         crop = crop[top_crop_px:, :]
-                                    new_w = int(crop.shape[1] * export_scale)
-                                    new_h = int(crop.shape[0] * export_scale)
-                                    small = cv2.resize(crop, (new_w, new_h), interpolation=cv2.INTER_AREA)
                                     fname = os.path.join(view_dirs[view.name].name, f"{view_local_idx:05d}.jpg")
-                                    cv2.imwrite(fname, small, [cv2.IMWRITE_JPEG_QUALITY, 95])
- 
+                                    if writer is not None and not is_prompt:
+                                        writer.submit(fname, crop, export_scale)
+                                    else:
+                                        video_io.write_jpeg(fname, crop, export_scale)
+
                                     # Motion evidence for the seed frame: diff
                                     # vs this view's previous kept frame (low-
                                     # conf gate + detector-independent blobs).
@@ -11657,6 +11813,8 @@ class InferenceJob:
                                             )
                                             view_prompt_colors[view.name].append(color)
                                 except Exception as e:
+                                    if writer is not None:
+                                        raise
                                     print(f"  [{self.tracker_tag}] Error exporting frame {local_idx} for view {view.name}: {e}")
                             local_idx += 1
                             exported += 1
@@ -11674,9 +11832,13 @@ class InferenceJob:
                 except JobStopped:
                     raise  # user stop: unwind to the process_video handler
                 except Exception as e:
+                    if writer is not None:
+                        raise
                     print(f"  [{self.tracker_tag}] Error during single-pass frame export: {e}")
                 finally:
                     cap_pre.release()
+                    if writer is not None:
+                        writer.close(cancel=self._stopped)
                 self.timings["frame_export"] = self.timings.get("frame_export", 0.0) + (time.perf_counter() - export_t0)
                 print(f"  [{self.tracker_tag}] Exported {exported} frames/view across {N} view(s) in "
                       f"{time.perf_counter() - export_t0:.1f}s (single sequential decode pass)")
@@ -11704,6 +11866,8 @@ class InferenceJob:
                 # (OCR / main YOLO / person det) while the views propagate.
                 # Returns None with the knob OFF.
                 self._start_analysis_prefetch(all_frames, device)
+                if io_workers:
+                    background_task = self._prefetch_bumper_background()
                 # ----- Phase 2: per-view SAM propagation over the exported frames.
                 # One view's whole propagation step. The sequential loop below
                 # calls it once per view in order (_par None: the historical
@@ -12286,12 +12450,19 @@ class InferenceJob:
                                 import torch
                                 _hi = torch.cuda.Stream.priority_range()[1]
                                 _par_hooks = dict(cuda_stream=torch.cuda.Stream(priority=_hi))
-                            view_tracks = await self._run_view_tracking(
-                                mask_tracker, view, track_kwargs,
-                                _frame_detect_fn,
-                                progress_cb,
-                                **_par_hooks,
-                            )
+                            def run_local(tracker):
+                                return self._run_view_tracking(
+                                    tracker, view, track_kwargs, _frame_detect_fn,
+                                    progress_cb, **_par_hooks)
+
+                            if _par is not None and _par.primary_lock is not None:
+                                request = ViewRequest(view, view_plan, _export_scale,
+                                                      _y_off, tmp_dir_obj.name,
+                                                      self._selective_config())
+                                view_tracks = await self._run_process_view(
+                                    mask_tracker, _par, request, progress_cb, run_local)
+                            else:
+                                view_tracks = await run_local(mask_tracker)
                             self.tracker_raw[view.name] = view_tracks
 
                             await safe_send_status(
@@ -12458,7 +12629,8 @@ class InferenceJob:
 
             # bumper_color_read (default off: no-op, nothing decoded): build the
             # static-colour background once, before the early seed update.
-            await self._setup_bumper_colour_read()
+            await self._setup_bumper_colour_read(background_task)
+            background_task = None
 
             # Early vision OCR pass at the autonomous start when timer gating succeeds.
             # Seeds the field tracker's slots from this frame so VLM reads bind to
@@ -12644,6 +12816,7 @@ class InferenceJob:
             self._inference_start_time = time.time()
 
             _loop_t0 = time.perf_counter()
+            self._start_parallel_analysis()
             # stream_analysis prefetch cache (None with the knob OFF: every
             # site below then takes its original inline path).
             _pf = self._analysis_prefetch
@@ -13431,6 +13604,7 @@ class InferenceJob:
                 frame_num += 1
                 processed_frame_num += 1
             
+            self._stop_parallel_analysis()
             # stream_analysis: stop the prefetch worker and record its hit
             # stats (no-op when the knob is OFF).
             await self._finish_analysis_prefetch()
@@ -13463,7 +13637,8 @@ class InferenceJob:
             # keys (survive the end-of-job round pass) and print one hot-path line.
             # The parts of one floor_fuel step ("loop.floor_fuel/<part>": the
             # job's own sections plus the trackers' tracker.* / launch.* keys)
-            # sit inside loop.floor_fuel and get their own line.
+            # sit inside loop.floor_fuel and get their own line. With parallel
+            # analysis, tracker overlaps launch and tracker_wait is the join.
             for _k, _v in (getattr(self, "_floor_fuel_perf", None) or {}).items():
                 self._loop_stage_s["loop.floor_fuel/" + _k] += _v
             for _k, _v in sorted(self._loop_stage_s.items(), key=lambda kv: -kv[1]):
@@ -13559,6 +13734,11 @@ class InferenceJob:
                 "error": str(e)
             })
         finally:
+            self._stop_parallel_analysis()
+            if background_task is not None:
+                # A stopped/failed propagation must not leave the private
+                # decoder running when the job releases its resources.
+                await asyncio.gather(background_task, return_exceptions=True)
             # Defensive drain for the exception path (the normal path already
             # drained before finalizing): don't orphan an in-flight background
             # VLM task. Idempotent — a no-op once _vlm_task is None.

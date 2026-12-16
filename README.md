@@ -223,7 +223,7 @@ beats that noise and no match gets worse.
 |---|---|
 | GPU | NVIDIA with 24 GB VRAM recommended (RTX 3090/4090/5090 class). Peak use is about 13 GB with the defaults. CUDA 12.8 builds: Ampere, Ada, Hopper and Blackwell all work. |
 | AMD GPU | RX 7900 XTX (RDNA3, 24 GB) works with the ROCm 7.1 PyTorch wheels: about 22 minutes a match, 10 GB peak VRAM. See [AMD GPUs](#amd-gpus-rocm). Other AMD GPUs are untested. |
-| CPU | The pipeline is mostly serial Python and uses about 3-4 cores per match, so a fast single-thread CPU matters as much as the GPU. |
+| CPU | The default pipeline uses about 3–4 cores per match. For hosts with slower cores and spare GPU memory, try [parallel camera tracking](#parallel-camera-tracking). |
 | RAM | 32 GB or more. |
 | Disk | About 20 GB for the environment and model caches, plus about 120 MB per match video. |
 | OS | Linux x86_64 (developed on Ubuntu-based Pop!_OS). |
@@ -435,10 +435,47 @@ GPU with room to keep the reader loaded (`JUDGE_PHASE_EXCLUSIVE=0`).
 | `SAM3_STATE_GPU_MIN_FREE_GB` | Free VRAM needed to keep SAM 3's tracker state on the GPU (default 16). |
 | `SAM_STREAM_HIGH_PRIORITY` | `0` stops running tracking on a high-priority GPU stream while staggering. |
 
+### Parallel camera tracking
+
+On a many-core GPU host, enable **sam3_view_processes** under Tracking backend
+in Settings, or launch the server with the following command.
+
+```bash
+SAM3_VIEW_PROCESSES=1 .venv/bin/python web/app.py
+```
+
+This runs up to three cameras from the same match in separate Python
+processes. Each gets its own detector, appearance model and SAM 3 predictor.
+The extra model copies use more RAM and VRAM. The app checks available
+memory and the container's CPU quota, then reduces concurrency if necessary.
+Use `SAM3_PARALLEL_MAX=2` to cap it at two views. The default stays serial.
+
+The mode uses selective SAM 3 tracking on CUDA. It keeps the configured
+tracking rate and corner stride. In Colab, launch the server as a Python
+script so spawned workers can import the project. See the
+[RunPod measurements and benchmark commands](deploy/runpod/README.md#parallel-camera-tracking).
+
+### Parallel floor tracking and HUD drawing
+
+Enable **parallel_analysis** under Tracking backend to use one extra CPU
+worker per job on hosts with at least four available CPUs. The worker
+tracks floor fuel while the main thread detects launches, then draws the
+radar while the main thread draws the camera views. Each frame finishes
+before the next begins. The radar reuses the heatmap while its density
+grid stays unchanged. Moving pieces, contours, trails and labels still
+update every frame.
+
+This option is independent of parallel camera tracking and defaults to off.
+To enable both from the command line, run
+
+```bash
+SAM3_VIEW_PROCESSES=1 PARALLEL_ANALYSIS=1 .venv/bin/python web/app.py
+```
+
 ## Running in the Cloud
 
-The pipeline is CPU-bound (the GPU sits about 25% busy), so a bigger GPU barely
-helps. One match per server on several cheap servers scales almost linearly.
+With serial tracking, the GPU can sit about 25% busy. One match per server
+on several cheap servers scales almost linearly.
 An RTX 5090 on vast.ai (about $0.75-1.00 an hour) ran a match in about 5
 minutes; a $2.69/hour RTX PRO 6000 took about 6.
 

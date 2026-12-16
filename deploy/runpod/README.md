@@ -180,6 +180,316 @@ time. The recommendation is the highest rung that finished within budget.
 Read the scores before applying: qm8 label metrics swing a few points between
 identical runs.
 
+### Parallel camera tracking
+
+For a single match on a host with many slower cores, set
+`sam3_view_processes` in Settings under Tracking backend. For a persistent
+default add `SAM3_VIEW_PROCESSES=1` to `/workspace/frc/profile.env` on the pod
+and run `rp restart` when idle. The setting also accepts a per-job override.
+It takes precedence over the older threaded `sam3_parallel_views` option
+when selective SAM 3 is active.
+
+The app keeps one camera in the server and spawns a process for each extra
+slot. The default ceiling is three (`SAM3_PARALLEL_MAX`). Budget at least
+three effective CPUs per slot and 8 GiB of available system memory per extra
+worker plus 6 GiB for the parent. With 200-frame chunks the VRAM check wants
+about 19.5 GiB free for two views or 30.2 GiB for three **after** loading the
+primary tracker and embedder. A resident judge can reduce the available
+slots. The job log reports the actual plan. On worker failure the server
+retries that view on the primary and records `sam_view_retries`.
+
+Compare `sam_views_wall` with the serial `sam3_tracking` time. In concurrent
+runs `sam3_tracking` adds up overlapping view times. For a comparison including
+analysis and labeling, use the normal tuner on a deployed server.
+
+```bash
+rp tune --start R1 --stop R1 --no-arms --tag Serial --with '{"sam3_view_processes":false,"sam3_parallel_views":false}'
+rp tune --start R1 --stop R1 --no-arms --tag Proc --with '{"sam3_view_processes":true}'
+```
+
+#### Full match at 10 fps, including identification and scoring
+
+On Dec 15, 2026, three processes on RunPod finished Curie QM8 **6 min 15 s
+sooner** than the serial desktop run. Each time starts at video submission
+on the host and ends when the labeled replay and point estimates are saved.
+The first pod setup and upload took another 14 min 51 s. Reuse the pod
+across matches to spread that cost.
+
+| Measurement | Desktop, RTX 3090 | RunPod, L40S |
+|---|---:|---:|
+| Tracking | 1,053.4 s | 474.2 s |
+| Analysis including live team reads, scoring and HUD | 472.4 s | 733.6 s |
+| Final team labeling | 153.0 s | 118.5 s |
+| Remaining work including calibration, export and model loading | 139.6 s | 117.0 s |
+| **Total** | **30 min 18 s** | **24 min 03 s** |
+| Correct team at the right position | 72.58% | 71.12% |
+| Wrong team at the right position | 1.59% | 1.72% |
+| Located but unnamed | 10.66% | 11.80% |
+| Mean tracking coverage across teams | 85.01% | 84.70% |
+| Median position error for matches | 0.307 m | 0.303 m |
+
+The desktop used a Ryzen 5 7600X. The EPYC 9354 pod had 16 vCPUs with a
+quota of 13.6. Tracking saved 579 s, while the analysis loop took 261 s
+longer on RunPod. The largest increases within the loop were floor fuel
+tracking (+78 s) and drawing the HUD (+77 s). This compares two complete
+setups, so the timing and accuracy differences include hardware effects.
+One complete run per setup is too little to establish an accuracy trend.
+
+Both runs used the det_v5 detectors, S4, SAM 3 with 200-frame chunks and
+corner stride 2, the local bf16 Gemma 4 E4B FRC Judge v3, S1 digits and a
+0.90 lineup threshold. Both used the same cached clock, saved calibrations
+and OCR regions, six-team roster and empty appearance gallery. They encoded
+the HUD inline, with transcription, vLLM and external scoring priors off.
+All three views completed without retries. Neither reader reported errors.
+
+The standard full-match scorer checked 3,085 visible samples from the five
+hand-tracked robots at 0.25 s intervals with a 1 m gate. The 0.475 m center
+correction includes the 0.350 m already applied to both replays. Correct
+labels fell from 2,239 to 2,194, with 49 vs 53 wrong labels. Coverage
+averages over teams, while label rates pool samples.
+
+| Team | Desktop correct | RunPod correct | Desktop estimated points | RunPod estimated points |
+|---|---:|---:|---:|---:|
+| 2637 | 62.60% | 64.96% | 35.6 | 37.6 |
+| 2724 | 72.55% | 71.17% | 189.6 | 208.7 |
+| 3128 | 70.95% | 67.58% | 91.2 | 104.1 |
+| 6497 | 76.07% | 73.47% | 208.8 | 187.7 |
+| 6773 | 78.46% | 76.92% | 139.5 | 123.4 |
+| 9066 | No hand track | No hand track | 17.4 | 20.4 |
+
+Both read **Blue 248, Red 434**, matching the broadcast at the processing
+cutoff. The [official result](https://www.thebluealliance.com/match/2026cur_qm8)
+was Blue 264, Red 443, including 15 foul points for Blue. Official hub
+counts were 249 and 443. Individual point totals are estimates without
+independent ground truth. Team 9066 appeared by number in just four desktop
+frames and seven RunPod frames, so its attribution is especially uncertain.
+
+#### Parallel floor tracking and HUD drawing at 10 fps
+
+On Dec 15, 2026, a second L40S pod with an EPYC 9354 and a 13.6-core quota
+ran the same full Curie QM8 benchmark twice. The original code ran first.
+The second run added `"parallel_analysis": true` to the job configuration
+and used the new HUD blending code. Both used three camera processes, fresh
+application databases, the same input checksums and the reader and scoring
+settings above. Timing excludes pod setup and an interrupted startup attempt.
+Both replays have 1,707 frames at 10 fps and completed without warnings,
+reader errors or camera retries.
+
+| Elapsed time | Original | Optimized | Saved |
+|---|---:|---:|---:|
+| Camera tracking | 450.72 s | 450.74 s | −0.02 s |
+| Analysis loop | 445.68 s | 382.31 s | 63.37 s |
+| Final labeling | 81.47 s | 81.53 s | −0.06 s |
+| Remaining work | 70.83 s | 77.52 s | −6.69 s |
+| **Submission through labeled replay and scores** | **1,048.7 s** | **992.1 s** | **56.6 s (5.4%)** |
+
+Within analysis, floor tracking took **187.88 → 160.80 s** (14.4% less)
+and HUD drawing took **85.07 → 33.68 s** (60.4% less). Other stages took
+longer, which reduced the overall saving. Use the parent `loop.floor_fuel`
+timer for elapsed time because the tracker and launch timers overlap.
+The original code ran much faster here than on the earlier 24 min 03 s
+pod. Only the same-pod pair measures the change under similar conditions.
+
+| Accuracy on the same 3,085 samples | Original | Optimized |
+|---|---:|---:|
+| Correct team at the right position | 71.51% (2,206) | 70.37% (2,171) |
+| Wrong team at the right position | 1.56% (48) | 2.17% (67) |
+| Located but unnamed | 11.57% | 12.09% |
+| Mean tracking coverage across teams | 84.70% | 84.70% |
+| Median position error | 0.303 m | 0.303 m |
+| Blue / Red at the broadcast cutoff | 248 / 434 | 248 / 434 |
+
+Robot positions matched frame for frame. Both runs named 177 windows
+from digits, while lineup assignments fell from 57 to 49. All 343 floor
+snapshots matched on density, pieces, zones and clusters. Launch records
+differed at source frames 5430 and 5520. Both runs found 91 volleys.
+These comparisons measure consistency. The match has no independent
+ground truth for floor fuel or individual point totals.
+
+| Team | Original correct | Optimized correct | Original estimated points | Optimized estimated points |
+|---|---:|---:|---:|---:|
+| 2637 | 66.14% | 63.78% | 37.8 | 36.0 |
+| 2724 | 70.55% | 68.10% | 196.1 | 191.5 |
+| 3128 | 67.58% | 67.09% | 104.1 | 104.1 |
+| 6497 | 73.47% | 74.23% | 200.1 | 206.4 |
+| 6773 | 78.46% | 77.08% | 123.4 | 123.5 |
+| 9066 | No hand track | No hand track | 20.4 | 20.4 |
+
+Leave parallel analysis opt-in until repeated trials can separate the
+labeling difference from normal run-to-run variation. Enable it with
+`PARALLEL_ANALYSIS=1` or the job knob above on hosts with at least four
+available CPUs. The worker overlaps floor tracking with launch detection,
+then radar rendering with the camera views. It reuses a heatmap until the
+density grid changes. The smaller mask and bumper blends apply in both
+modes, so toggling the knob alone tests only part of this optimization.
+
+#### How many CPU cores for one GPU?
+
+Full Curie QM8 at 10 fps on one L40S, pinned to nested sets of physical
+cores on the GPU-local socket of an EPYC 9374F. The pod had a 27.2 CPU
+quota. All five jobs used GPU 0, fresh processes, the same input hashes,
+`SAM3_VIEW_PROCESSES=1`, `PARALLEL_ANALYSIS=1`, the local bf16 FRC Judge,
+inline HUD, full scoring and final window labels. Announcer analysis was
+off. Wall time includes submission through the final labeled replay,
+excluding pod setup, server startup, download and offline evaluation.
+
+| Cores | Concurrent views | Tracking wall | Analysis loop | Final labels | Wall | Correct ID | Wrong ID | Peak VRAM |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 1 | 556.2 s | 325.4 s | 92.5 s | 1,075.9 s | 71.18% | 1.98% | 18.3 GiB |
+| 8 | 2 | 467.4 s | 425.4 s | 105.0 s | 1,083.8 s | 71.25% | 1.91% | 18.3 GiB |
+| 12 | 3 | 439.5 s | 414.4 s | 90.0 s | 1,056.2 s | 71.31% | 1.72% | 25.1 GiB |
+| 16 | 3 | 438.7 s | 360.2 s | 87.6 s | 964.0 s | 71.44% | 1.78% | 25.1 GiB |
+| 24 | 3 | 438.3 s | 355.6 s | 88.3 s | 970.0 s | 71.18% | 1.98% | 25.1 GiB |
+
+Each run produced a 1,707-frame replay with Blue 248 and Red 434 at the
+broadcast cutoff. The same five hand tracks and 3,085 samples above gave
+84.70% mean coverage and 0.303 m median position error in every run.
+Correct labels ranged from 2,196 to 2,204. Per-team point estimates varied
+and have no independent reference. No tracking retries or reader errors
+were observed.
+
+The third view worker captured nearly all the tracking gain. Sixteen
+cores finished 10.4% sooner than four. The six-second gap between 16 and
+24 cores is small for a single trial per setting on a shared host.
+Run order was 12, 4, 24, 8, 16. The lineup seed normally varies by job ID.
+These results do not establish an accuracy advantage or a universal
+optimum. All runs used the same physical card, so VRAM capacity was fixed.
+
+#### Parallel video I/O experiment
+
+Leave `PARALLEL_VIDEO_IO` off by default. On jobs with at least six
+effective CPU cores, enabling it uses two to four workers to resize and
+encode camera crops. Prompt processing stays in source order. The writer
+drains before tracking starts, and the bumper background can be built
+during tracking. The local QM8 export check produced 3,663 identical
+JPEGs with serial and parallel writes.
+
+These full QM8 jobs used the 16-core configuration above and the same
+lineup seed. Times are seconds. Stage times overlap.
+
+| Configuration | Export | Tracking | Loop decode | Floor-fuel detector prediction | Analysis loop | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 23.9 | 438.7 | 22.2 | 61.3 | 360.2 | 964.0 |
+| Parallel export, background and decoder read-ahead | 12.9 | 438.3 | 0.7 | 338.8 | 644.7 | 1,241.6 |
+| Parallel export and background | 45.1 | 439.2 | 187.2 | 58.4 | 537.2 | 1,195.8 |
+
+Neither variant showed an end-to-end gain. Decode and detector times
+varied substantially on this shared host. One completed trial per variant
+cannot isolate the cause. The decoder read-ahead experiment was removed.
+A disconnected client timed out during an earlier attempt at the last row
+and interrupted the lineup pass. That attempt was excluded. The retry
+used `--final-timeout 2400` and completed without reader errors.
+
+Both variants matched the baseline on all 1,707 frames for robot positions
+and team labels, all 343 floor snapshots, and the two broadcast scores.
+Each differed on two launch snapshots. Per-team point estimates moved
+by up to 0.1 and 7.9 points, respectively.
+
+#### Staggered throughput on one or two L40S GPUs
+
+Two persistent app processes shared 16 physical cores and took turns
+tracking Curie QM12–15. One process could analyze a match while the other
+tracked the next. The local bf16 team reader stayed loaded. GPU 0 ran
+everything in the first batch. In the second batch only the reader moved
+to GPU 1. Both batches used the same inputs, match-specific seeds, 10 fps,
+parallel analysis, inline HUD, scoring and final team labels. Announcer
+analysis and parallel video I/O were off.
+
+All times are minutes and seconds. The first result and total are measured
+from first submission. Each gap runs from one saved, labeled replay to the
+next, excluding transfers and offline checks.
+
+| GPU setup | First result | QM12 → 13 | QM13 → 14 | QM14 → 15 | Mean gap | All four | Batch matches/h |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| One L40S | 25:32 | 3:46 | 9:31 | 6:27 | 6:34 | 45:15 | 5.30 |
+| Second L40S for reader | 25:18 | 7:53 | 4:56 | 14:58 | 9:15 | 53:05 | 4.52 |
+
+Measuring at the end of the analysis loop, before final labels, gives
+mean gaps of 6:44 and 9:22. The three labeled gaps imply 9.13 and 6.48
+matches/h once the first match finishes. The finishes clustered, and one
+batch per setup gives little evidence about sustained event throughput.
+
+Moving the reader freed memory on GPU 0 (35.85 to 27.18 GiB peak) and
+usually allowed three concurrent views instead of two. Tracking finished
+faster on every match. GPU 1 averaged only 6.5% utilization. Analysis
+took longer overall, especially on QM13 and QM15. On QM15, floor-fuel
+detector prediction rose from 59 to 292 seconds and video decoding from
+14 to 124 seconds. These stage timings can overlap. Host conditions
+varied, and this test did not run two independent tracking pipelines.
+
+Both runs dropped the moved right camera for QM14. All eight jobs finished
+without reader errors. The alliance scores at the broadcast cutoff agreed
+across runs. After matching by slot, only QM13 differed in position
+(238 of 1,707 frames) or team label (358 frames). Estimated team points
+differed by up to 8.9 points on QM14. These are consistency checks. The
+four matches lack the hand tracks used for the QM8 accuracy benchmark.
+
+#### Tracking-only results
+
+One run per configuration on Curie QM8 with the same NVIDIA L40S and AMD
+EPYC 7702 host (32 vCPUs, quota equivalent to 27.2 CPUs). All runs used the
+det_v5 detectors, S4, selective SAM 3, 200-frame chunks and corner stride 2.
+
+| Video | Processes | Tracking | Through tracking | Mean GPU use | Peak VRAM |
+|---|---:|---:|---:|---:|---:|
+| Full match, 5 fps | 1 | 548.8 s | 600.8 s | 30.7% | 9.0 GiB |
+| Full match, 5 fps | 3 | 298.6 s | 322.8 s | 76.6% | 26.0 GiB |
+| Autonomous, 10 fps | 1 | 161.1 s | 178.9 s | 30.9% | 7.9 GiB |
+| Autonomous, 10 fps | 2 | 115.8 s | 132.8 s | 53.7% | 15.6 GiB |
+| Autonomous, 10 fps | 3 | 111.3 s | 128.9 s | 54.3% | 22.6 GiB |
+
+The full match took **46% less time through tracking**. All three camera
+hashes and tracker statistics matched the serial results across 1,832
+camera frames, 6,265 boxes and 532 masks. All autonomous runs also matched
+across 771 camera frames, 2,690 boxes and 301 masks. On that segment two
+processes took only four seconds longer through tracking and saved 7 GiB
+of VRAM compared with three. The three-process peak exceeded 24 GiB on the
+full match. Let the planner reduce concurrency on smaller GPUs.
+
+Tracking includes starting and stopping the extra processes. Through
+tracking also includes clock lookup, model loading and frame export, ending
+before fusion, team identification and scoring. GPU samples were taken
+once per second over each benchmark invocation. Skipping color conversion
+for discarded frames cut full-match export from 48.0 to 20.0 seconds. The
+three-process autonomous measurement predates this export optimization.
+
+#### Repeating the tracking benchmark
+
+`bench_views.py` uses the app's calibrated camera views, export, analysis
+prefetch and selective tracker. Each invocation starts fresh. It disables
+per-match recalibration and the gallery, then intentionally triggers the
+app's stop handler at the fusion boundary. The log says “Stopped by user”
+at that point. A successful command writes a report and exits with code
+zero. No labeled replay is produced. A missing view, failed selective pass,
+serial fallback in process mode or output mismatch fails the comparison.
+
+Deploy a git ref containing the worker and benchmark scripts. The RunPod
+CLI archives committed files from the selected ref. Run the benchmark
+on an idle GPU in the repo root with a local video and its saved
+calibrations under `web/uploads`. The measured setup used the two det_v5
+weights from the main checkout. The standard CLI bundle uses older detectors,
+so to reproduce this setup on a fresh pod copy both files before starting
+the comparison.
+
+```bash
+# On the local machine, with a pod already provisioned
+tar -cf - runs/train/det_v5_{yolo26l_1280,rtdetrl_1024}/weights/best.pt data/videos/2026cur_qm8.mp4 | rp ssh 'cd /workspace/frc && tar xf -'
+rp ssh
+```
+
+```bash
+# On the pod
+cd /workspace/frc
+source deploy/runpod/pod_env.sh
+video=data/videos/2026cur_qm8.mp4
+.venv/bin/python deploy/runpod/bench_views.py serial --video "$video" --fps 5 --out /tmp/serial.json
+.venv/bin/python deploy/runpod/bench_views.py procs --video "$video" --fps 5 --out /tmp/procs.json --compare /tmp/serial.json
+```
+
+Use `--auto --fps 10` on both commands for the shorter autonomous comparison.
+Prefix the process command with `SAM3_PARALLEL_MAX=2` to test two slots.
+For another event, supply `--match-key` and the corresponding video on both.
+
 ### Host fingerprint and per-rung profiles
 
 Before the first rung, `tune` runs `deploy/runpod/host_bench.py` on the pod

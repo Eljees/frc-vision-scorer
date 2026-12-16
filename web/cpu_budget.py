@@ -80,6 +80,40 @@ def effective_cpu_count() -> int:
     return _budget()[2]
 
 
+def available_memory_bytes() -> int | None:
+    """Headroom for child processes, accounting for the container limit.
+
+    File cache from the checkpoint and exported video is reclaimable. Count
+    inactive file pages as available, as in the container working set metric.
+    Query for each job because earlier jobs can still hold memory.
+    """
+    limits = []
+    try:
+        import psutil
+        limits.append(psutil.virtual_memory().available)
+    except (ImportError, OSError):
+        pass
+    for root, limit, usage, cache in (
+        ("/sys/fs/cgroup", "memory.max", "memory.current", "inactive_file"),
+        ("/sys/fs/cgroup/memory", "memory.limit_in_bytes", "memory.usage_in_bytes",
+         "total_inactive_file"),
+    ):
+        try:
+            cap = int(_read(f"{root}/{limit}") or "")
+            used = int(_read(f"{root}/{usage}") or "")
+        except ValueError:
+            continue
+        stats = _read(f"{root}/memory.stat") or ""
+        for line in stats.splitlines():
+            key, _, value = line.partition(" ")
+            if key == cache and value.isdigit():
+                used = max(0, used - int(value))
+                break
+        limits.append(max(0, cap - used))
+        break
+    return min(limits, default=None)
+
+
 def _physical_cores() -> int | None:
     try:
         import psutil

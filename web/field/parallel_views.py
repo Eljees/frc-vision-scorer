@@ -1,4 +1,8 @@
-"""Concurrent per-view SAM3 propagation (the ``sam3_parallel_views`` knob).
+"""Concurrent per-view SAM3 propagation.
+
+The process mode in process_views.py reuses this admission check, progress
+bar and ordered dispatcher. Each extra worker owns its own CUDA context,
+detectors and embedder. The thread mode below shares those models.
 
 Batch-1 SAM3 propagation is latency/overhead-bound (~180 ms/frame of fixed
 backbone + launch/sync cost), so a single view leaves a large card mostly
@@ -64,12 +68,13 @@ def required_gib(n_concurrent: int, chunk_frames: int) -> float:
 
 
 def plan_parallel_views(n_views: int, max_parallel: int, free_bytes: Optional[int],
-                        chunk_frames: int) -> tuple[int, str]:
+                        chunk_frames: int, *, extra_worker_gib: float = 0.0) -> tuple[int, str]:
     """How many views to propagate concurrently (1 = sequential).
 
     Picks the largest ``n <= min(max_parallel, n_views)`` whose
     :func:`required_gib` fits in ``free_bytes``; returns ``(n, reason)``.
-    ``free_bytes`` None (probe failed) is treated as no room.
+    ``extra_worker_gib`` covers private models and CUDA contexts beyond
+    the primary slot. ``free_bytes`` None (probe failed) is treated as no room.
     """
     want = min(int(max_parallel), int(n_views))
     if want < 2:
@@ -78,13 +83,13 @@ def plan_parallel_views(n_views: int, max_parallel: int, free_bytes: Optional[in
         return 1, "free-VRAM probe failed"
     free_gib = free_bytes / float(1024 ** 3)
     for n in range(want, 1, -1):
-        need = required_gib(n, chunk_frames)
+        need = required_gib(n, chunk_frames) + (n - 1) * extra_worker_gib
         if free_gib >= need:
             note = "" if n == want else f" (wanted {want})"
             return n, (f"{n} concurrent{note}: need {need:.1f} GiB, "
                        f"{free_gib:.1f} GiB free")
     return 1, (f"not enough VRAM for 2 concurrent views: need "
-               f"{required_gib(2, chunk_frames):.1f} GiB, {free_gib:.1f} GiB free")
+               f"{required_gib(2, chunk_frames) + extra_worker_gib:.1f} GiB, {free_gib:.1f} GiB free")
 
 
 def serialized(fn: Optional[Callable], lock: Any) -> Optional[Callable]:

@@ -134,3 +134,17 @@ def test_seed_omp_env_respects_existing(monkeypatch):
     monkeypatch.delenv("OMP_NUM_THREADS")
     assert cpu_budget.seed_omp_env() is True
     assert cpu_budget.os.environ["OMP_NUM_THREADS"] == "2"
+
+
+@pytest.mark.parametrize("root,limit,usage,inactive", [
+    ("/sys/fs/cgroup", "memory.max", "memory.current", "inactive_file"),
+    ("/sys/fs/cgroup/memory", "memory.limit_in_bytes", "memory.usage_in_bytes",
+     "total_inactive_file"),
+])
+def test_available_memory_under_quota(monkeypatch, root, limit, usage, inactive):
+    _fake_files(monkeypatch, {
+        f"{root}/{limit}": "4096",
+        f"{root}/{usage}": "3100",
+        f"{root}/memory.stat": f"anon 2100\n{inactive} 700\n",
+    })
+    assert cpu_budget.available_memory_bytes() == 1696

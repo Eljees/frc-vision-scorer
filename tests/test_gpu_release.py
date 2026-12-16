@@ -154,6 +154,7 @@ def _bare_job(name="job"):
     job.robot_embedder = None
     job.model = _FakeYolo()
     job.bumper_model = _FakeYolo()
+    job.corner_model = _FakeYolo()
     job.person_model = _FakeYolo()
     job._sam3_extra_trackers = [object()]
     return job
@@ -171,6 +172,7 @@ def test_release_gpu_nulls_models_and_is_idempotent():
     job.robot_embedder = _Emb()
     job._release_gpu()
     assert job.model is None and job.bumper_model is None and job.person_model is None
+    assert job.corner_model is None
     assert job.robot_embedder is None and _Emb.released == 1
     assert job._sam3_extra_trackers == []
     job._release_gpu()  # second call: no error, nothing re-released

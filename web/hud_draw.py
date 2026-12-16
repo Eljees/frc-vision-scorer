@@ -108,17 +108,23 @@ def draw_robot(img: np.ndarray, box, alliance: str, label: str, flags: HudFlags,
     x1, y1, x2, y2 = map(int, box)
 
     if mask is not None and flags.robot_mask:
-        overlay = img.copy()
-        overlay[mask] = mask_color
-        cv2.addWeighted(overlay, 0.35, img, 0.65, 0, img)
+        # A SAM mask can extend beyond the detection box. Blend its true
+        # extent without copying the full broadcast image for every robot.
+        x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
+        if w and h:
+            roi = img[y:y+h, x:x+w]
+            overlay = roi.copy()
+            overlay[mask[y:y+h, x:x+w]] = mask_color
+            cv2.addWeighted(overlay, 0.35, roi, 0.65, 0, roi)
 
     if flags.bumper_band:
         band = bumper_band_box(img, box)
         if band is not None:
             bx1, by1, bx2, by2 = band
-            overlay = img.copy()
-            cv2.rectangle(overlay, (bx1, by1), (bx2, by2), color, -1)
-            cv2.addWeighted(overlay, 0.28, img, 0.72, 0, img)
+            # OpenCV's filled rectangle includes both endpoints.
+            roi = img[by1:by2+1, bx1:bx2+1]
+            overlay = np.full_like(roi, color)
+            cv2.addWeighted(overlay, 0.28, roi, 0.72, 0, roi)
             cv2.rectangle(img, (bx1, by1), (bx2, by2), color, 2)
             cv2.line(img, (bx1, by2), (bx2, by2), (255, 255, 255), 2)
 

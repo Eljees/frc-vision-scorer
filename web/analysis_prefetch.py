@@ -32,6 +32,17 @@ MISS = object()  # cache-miss sentinel (None is a legitimate OCR result)
 OCR_ALLIANCES = ("blue", "red")
 
 
+def read_sampled_frame(capture, wanted: bool, skip_conversion: bool):
+    """Advance by one frame. Decode skipped frames without copying to BGR.
+
+    Only for the two sparse passes (export and prefetch). Sequential grab
+    preserves decoder state and frame indices through long gaps.
+    """
+    if skip_conversion and not wanted:
+        return capture.grab(), None
+    return capture.read()
+
+
 def ocr_frames_for(analysis_frames: Iterable[int], interval: int,
                    min_index: int = 10) -> set[int]:
     """Source frames the analysis loop OCRs: it runs ``ocr_score`` when

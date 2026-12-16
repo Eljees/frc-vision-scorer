@@ -324,6 +324,10 @@ KNOBS = [
     # DEFAULT OFF until validated on the pod. See web/field/parallel_views.py.
     Knob("sam3_parallel_views", "SAM3_PARALLEL_VIEWS", bool, False,
          section="Tracking backend"),
+    # Separate interpreters for selective SAM3 views. Enables parallel views
+    # on its own. The older thread-only mode remains available independently.
+    Knob("sam3_view_processes", "SAM3_VIEW_PROCESSES", bool, False,
+         section="Tracking backend"),
     Knob("sam3_parallel_max", "SAM3_PARALLEL_MAX", int, 3, min=1, max=8,
          section="Tracking backend"),
     # Per-view CUDA streams under sam3_parallel_views (no effect when it is
@@ -494,6 +498,12 @@ KNOBS = [
     # only) without CUDA, for vLLM-reader jobs (VRAM handoff) and under the
     # sam3_max_gpu_frames VRAM-fit mode. DEFAULT OFF -> unchanged path.
     Knob("stream_analysis", "STREAM_ANALYSIS", bool, True,
+         section="Tracking backend"),
+    # One extra worker per job for independent tasks within a frame.
+    Knob("parallel_analysis", "PARALLEL_ANALYSIS", bool, False,
+         section="Tracking backend"),
+    # Bounded JPEG export and background building during SAM propagation.
+    Knob("parallel_video_io", "PARALLEL_VIDEO_IO", bool, False,
          section="Tracking backend"),
     Knob("cull_hijack_enabled", "CULL_HIJACK_ENABLED", bool, False,
          section="Track hygiene"),
