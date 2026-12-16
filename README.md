@@ -312,6 +312,13 @@ Measured on an RX 7900 XTX (Ryzen 7 9800X3D, 2026cur qm8, Jev reads off):
 
 #### Apple Silicon Macs
 
+> **A Mac is slow.** On an M5 Pro with 24 GB of unified memory, a match takes 38
+> to 63 minutes; an NVIDIA desktop PC takes 14 to 24. The GPU sets the speed. The
+> app uses about 12 GB, so leave that much free: with other programs open, the
+> same match took about 10% longer. Macs with a Max or Ultra chip have more GPU
+> cores and more unified memory and should be faster, but nobody has tested one.
+> Less than 24 GB is not tested either.
+
 Use Homebrew for the system packages:
 
 ```bash
