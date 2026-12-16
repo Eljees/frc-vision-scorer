@@ -94,6 +94,28 @@ _FRAGMENTS_NEW = """\
     return torch.from_numpy(labels), torch.from_numpy(area[labels])
 """
 
+def attention(q, k, v, dropout_p=0.0):
+    """``scaled_dot_product_attention`` for the tracker, faster on long sequences.
+
+    The memory read compares 5,184 image points with up to 52,000 stored ones,
+    four times per robot: two thirds of a frame with five robots (M5 Pro, torch 2.15).
+    There a plain 16-bit matrix product takes about half the time of the torch op. With
+    a short side (the mask decoder's few object tokens) the torch op is faster.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    if dropout_p or min(q.shape[-2], k.shape[-2]) < 1024:
+        return F.scaled_dot_product_attention(q, k, v, dropout_p=dropout_p)
+    # Autocast would run softmax in 32-bit and lose most of the gain.
+    with torch.autocast(q.device.type, enabled=False):
+        rows = q.half() * q.shape[-1] ** -0.5
+        keys, values = k.half().transpose(-1, -2), v.half()
+        # Blocks of rows: one 5,184 x 52,000 score matrix is 0.5 GB.
+        return torch.cat([torch.softmax(block @ keys, -1) @ values
+                          for block in rows.split(1296, -2)], -2).to(q.dtype)
+
+
 _PREDICTOR = "sam3.model.sam3_video_predictor"
 
 #: module -> its whole new source, or [(old text, new text, times it occurs)]
@@ -105,6 +127,12 @@ PATCHED_BY_NAME: dict = {
     # complex yet!"); the package has a real-valued version of the same math.
     "sam3.model_builder": [
         ("        use_rope_real=False,\n", "        use_rope_real=True,\n", 2),
+    ],
+    "sam3.sam.transformer": [
+        ("import torch.nn.functional as F\n",
+         f"import torch.nn.functional as F\nfrom {__name__} import attention\n", 1),
+        ("F.scaled_dot_product_attention(q, k, v, dropout_p=dropout_p)",
+         "attention(q, k, v, dropout_p=dropout_p)", 2),
     ],
     # close_session reports GPU memory and empties the cache when it is 80% full.
     "sam3.model.sam3_base_predictor": [

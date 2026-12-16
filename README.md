@@ -227,7 +227,7 @@ beats that noise and no match gets worse.
 |---|---|
 | GPU | NVIDIA with 24 GB VRAM recommended (RTX 3090/4090/5090 class). Peak use is about 13 GB with the defaults. CUDA 12.8 builds: Ampere, Ada, Hopper and Blackwell all work. |
 | AMD GPU | RX 7900 XTX (RDNA3, 24 GB) works with the ROCm 7.1 PyTorch wheels: about 22 minutes a match, 10 GB peak VRAM. See [AMD GPUs](#amd-gpus-rocm). Other AMD GPUs are untested. |
-| Apple Silicon Mac | Works on the Apple GPU (macOS 14 or later), slower than NVIDIA. On an M5 Pro with 24 GB, `2026cur_qm8` scores the same as on the NVIDIA development PC (85% coverage, 0.30 m median error) but takes 84 minutes instead of 24. See [Apple Silicon Macs](#apple-silicon-macs). |
+| Apple Silicon Mac | Works on the Apple GPU (macOS 14 or later), slower than NVIDIA. On an M5 Pro with 24 GB, `2026cur_qm8` scores the same as on the NVIDIA development PC (85% coverage, 0.30 m median error) but takes 63 minutes instead of 24. See [Apple Silicon Macs](#apple-silicon-macs). |
 | CPU | The pipeline is mostly serial Python and uses about 3-4 cores per match, so a fast single-thread CPU matters as much as the GPU. |
 | RAM | 32 GB or more. |
 | Disk | About 20 GB for the environment and model caches, plus about 120 MB per match video. |

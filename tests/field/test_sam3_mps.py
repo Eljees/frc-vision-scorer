@@ -112,6 +112,64 @@ def test_mask_fragments_are_counted_in_one_pass():
 
 # ── the import hook ──────────────────────────────────────────────────────
 
+# ── attention between long sequences ─────────────────────────────────────
+
+def _qkv(n_query, n_key, device="cpu", dtype=torch.float32):
+    torch.manual_seed(0)
+    return [torch.randn(1, 2, n, 32, device=device, dtype=dtype)
+            for n in (n_query, n_key, n_key)]
+
+
+def test_long_attention_gives_the_result_of_the_torch_op():
+    """2500 queries do not divide evenly into the row blocks."""
+    q, k, v = _qkv(2500, 3000)
+    want = torch.nn.functional.scaled_dot_product_attention(q, k, v)
+    got = sam3_mps.attention(q, k, v)
+    assert got.shape == want.shape and got.dtype == want.dtype
+    assert torch.allclose(got, want, atol=2e-3)
+
+
+@pytest.mark.parametrize("n_query,n_key,torch_op", [
+    (2500, 3000, False),  # memory read: image points x stored points
+    (2500, 8, True),      # mask decoder: image points x a few object tokens
+    (8, 2500, True),
+])
+def test_only_long_attention_leaves_the_torch_op(monkeypatch, n_query, n_key, torch_op):
+    """The matrix product is slower than the torch op when one side is short."""
+    calls = []
+    real = torch.nn.functional.scaled_dot_product_attention
+    monkeypatch.setattr(torch.nn.functional, "scaled_dot_product_attention",
+                        lambda *a, **k: calls.append(1) or real(*a, **k))
+    sam3_mps.attention(*_qkv(n_query, n_key))
+    assert bool(calls) is torch_op
+
+
+@apple_gpu
+def test_long_attention_stays_in_16_bit_under_autocast():
+    """Autocast turns softmax into 32-bit, which loses the time that this saves."""
+    seen = []
+
+    class Watch(torch.overrides.TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            out = func(*args, **(kwargs or {}))
+            if getattr(func, "__name__", "") == "softmax":
+                seen.append(out.dtype)
+            return out
+
+    q, k, v = _qkv(1200, 1300, "mps", torch.bfloat16)
+    with torch.autocast("mps", dtype=torch.bfloat16), Watch():
+        out = sam3_mps.attention(q, k, v)
+    assert seen and set(seen) == {torch.float16}
+    assert out.dtype == torch.bfloat16
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the hook is installed on macOS only")
+def test_the_tracker_memory_read_uses_the_fast_attention():
+    sam3_mps.install()
+    from sam3.sam import transformer
+    assert transformer.attention is sam3_mps.attention
+
+
 def test_loader_never_writes_rewritten_bytecode(tmp_path):
     """The package on disk, its bytecode cache included, stays as installed."""
     src = tmp_path / "thing.py"
