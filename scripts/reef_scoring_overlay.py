@@ -315,22 +315,22 @@ class MatchState:
         p = self.periods
         if t >= p.match_end:
             pts += sum(e["points"] for e in self.events if e["alliance"] == al and e["t"] is None)
-        if not self.l1.get(al, {}).get("clean"):
-            # L1 is count-only: TBA's counts land at the end of each period.
-            r = self.gt["reef"][al]
-            if t >= p.auto_end + rt.AUTO_HOLD_S:
-                pts += reef_gt.AUTO_POINTS["L1"] * r["auto"]["trough"]
-            if t >= p.match_end:
-                pts += reef_gt.TELEOP_POINTS["L1"] * r["final"]["trough"]
-        return pts
+        auto, tele = self.l1_untimed_at(al, t)
+        return pts + auto * reef_gt.AUTO_POINTS["L1"] + tele * reef_gt.TELEOP_POINTS["L1"]
+
+    def l1_untimed_at(self, al: str, t: float) -> tuple[int, int]:
+        """Only add the missing official balance at each period boundary.
+        Derive it from the events so older all-or-nothing files also work."""
+        r, p = self.gt["reef"][al], self.periods
+        timed = [e for e in self.timed if e["alliance"] == al and e["level"] == "L1"]
+        auto = r["auto"]["trough"] - sum(e["period"] == "auto" for e in timed)
+        tele = r["final"]["trough"] - sum(e["period"] == "teleop" for e in timed)
+        return (max(0, auto) if t >= p.auto_end + rt.AUTO_HOLD_S else 0,
+                max(0, tele) if t >= p.match_end else 0)
 
     def l1_count(self, al: str, t: float) -> int:
-        if self.l1.get(al, {}).get("clean"):
-            return sum(1 for e in self.timed if e["alliance"] == al and e["level"] == "L1" and e["t"] <= t)
-        r = self.gt["reef"][al]
-        p = self.periods
-        return ((r["auto"]["trough"] if t >= p.auto_end + rt.AUTO_HOLD_S else 0)
-                + (r["final"]["trough"] if t >= p.match_end else 0))
+        timed = sum(e["alliance"] == al and e["level"] == "L1" and e["t"] <= t for e in self.timed)
+        return timed + sum(self.l1_untimed_at(al, t))
 
 
 # ---------------------------------------------------------------- drawing: cameras
@@ -601,14 +601,16 @@ def draw_panel(img: np.ndarray, st: MatchState, al: str, t: float, diagram: Reef
     d.text((xr + w + 6, 51), f"/ {st.tba_points[al]} TBA", font=font(13), fill=(170, 170, 180))
     n_timed = sum(1 for e in st.events if e["alliance"] == al and e["t"] is not None and e["level"] != "L1")
     n_all = sum(1 for e in st.events if e["alliance"] == al and e["level"] != "L1")
-    l1_note = "L1 count only" if not l1.get("clean") else "L1 timed"
-    l1_note = "L1 count" if not l1.get("clean") else "L1 timed"
-    d.text((xr, 72), f"{n_timed}/{n_all} timed · {l1_note} · sure at {st.attr_min_conf:.2f}+",
+    l1_total = l1.get("tba_auto", 0) + l1.get("tba_teleop", 0)
+    l1_timed = sum(e["alliance"] == al and e["level"] == "L1" for e in st.timed)
+    l1_note = f"L1 {l1_timed}/{l1_total} timed"
+    d.text((xr, 72), f"{n_timed}/{n_all} · {l1_note} · sure at {st.attr_min_conf:.2f}+",
            font=font(10), fill=(150, 150, 160))
     # Key: the three robots (station order) and unknown: CORAL so far as
     # confident+guess (hatched swatch half = guesses) and points.
     past_all = [e for e in st.timed if e["alliance"] == al and e["t"] <= t]
     entries = [(tm, st.rgb(tm)) for tm in st.lineup[al]] + [(None, UNATTR_RGB)]
+    missing_auto, missing_tele = st.l1_untimed_at(al, t)
     for i, (tm, rgb) in enumerate(entries):
         cx = xr + (i % 2) * 113
         cy = 88 + (i // 2) * 17
@@ -619,7 +621,9 @@ def draw_panel(img: np.ndarray, st: MatchState, al: str, t: float, diagram: Reef
             txt = f"{tm:>5} {len(sure)}+{len(gs)} {sum(e['points'] for e in sure + gs):>2}p"
         else:
             unk = [e for e in past_all if st.who(e)[0] is None]
-            txt = f"{'?':>5} {len(unk):>2}  {sum(e['points'] for e in unk):>2}p"
+            count = len(unk) + missing_auto + missing_tele
+            points = sum(e["points"] for e in unk) + 3 * missing_auto + 2 * missing_tele
+            txt = f"{'?':>5} {count:>2}  {points:>2}p"
         d.text((cx + 15, cy), txt, font=font(12, mono=True), fill=(225, 225, 230) if tm else (170, 170, 175))
     # Ticker: last four placements, newest first, in the scorer's colour.
     past = past_all[-4:][::-1]

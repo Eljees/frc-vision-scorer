@@ -6,6 +6,8 @@ time and match clock) and WHICH robot placed it. Reads every slot at 10 Hz in
 all three camera panels (web/field/reef_reader.py), solves one change point
 per slot inside the window TBA allows (web/field/reef_timeline.py), and
 attributes it to the robot in front of the face (our stored replay tracks).
+L1 uses persistent changes in each trough (web/field/reef_trough.py).
+Only visible additions receive times. The official balance stays untimed.
 
   # 1. per-(camera, REEF, level) pixel offsets, fitted at the end-of-AUTO and
   #    end-of-match instants (leave-one-match-out sets for honest validation)
@@ -40,6 +42,7 @@ sys.path.insert(0, str(ROOT))
 from web.field import reef_attribution as ra  # noqa: E402
 from web.field import reef_geometry as rgeo  # noqa: E402
 from web.field import reef_reader as rr  # noqa: E402
+from web.field import reef_trough as l1  # noqa: E402
 from web.field import reef_timeline as rt  # noqa: E402
 from web.field.calibration import CameraCalibration  # noqa: E402
 from web.field.field_model import FieldModel  # noqa: E402
@@ -90,7 +93,7 @@ def geometry(view, slots, offsets, fit: bool = False) -> list:
     return rr.build_geometry(view, slots, offsets=offsets,
                              back_pad_px=0 if fit else BACK_PAD.get(view.camera, 0))
 LAYOUT_CODE = {"standard": 0, "endgame": 1, "other": 2}
-READS_VERSION = 6                    # 2: + layered reads; 3: strict white + algae growth; 4: tilted L4; 5: empirical Noisy-OR masks + per-slot algae mask; 6: CORAL rest pose fitted to the image + CAMERA_CORRECTIONS
+READS_VERSION = 7                    # 2: + layered reads; 3: strict white + algae growth; 4: tilted L4; 5: empirical Noisy-OR masks + per-slot algae mask; 6: CORAL rest pose fitted to the image + CAMERA_CORRECTIONS; 7: L1 pixel histories
 # ALGAE balls look 2-3x larger in the REEF cams; their pale highlights and
 # logo pass even the strict white test, so the ALGAE mask is grown there (for
 # back L2/L3 slots only; L4 and front slots use raw algae).
@@ -98,7 +101,10 @@ LAYER_ALGAE_DILATE = {"main": 0, "corner_left": 15, "corner_right": 15}
 
 
 def video_path(match: str) -> Path:
-    return ROOT / f"data/test_footage/{match}.mp4"
+    p = ROOT / f"data/test_footage/{match}.mp4"
+    if p.exists():
+        return p
+    return ROOT / f"data/prior_years/{EVENT}/{match}.mp4"
 
 
 # ---------------------------------------------------------------- setup
@@ -144,18 +150,39 @@ def standard_seam_x(views) -> float:
 
 def slots_and_faces():
     field = FieldModel.load(SEASON)
-    return rgeo.coral_slots(field), rgeo.reef_faces(field), rgeo.trough_zones(field)
+    # Sample above the rim (including a second layer), away from the white
+    # AprilTags on the front wall that reappear when a robot leaves.
+    zones = rgeo.trough_zones(field, depth_m=0.245, z_lo=rgeo.TROUGH_RIM_Z_M, z_hi=0.66)
+    return rgeo.coral_slots(field), rgeo.reef_faces(field), zones
 
 
 def load_gt(match: str) -> dict:
     return json.loads((ROOT / f"data/prior_years/{EVENT}/reef_gt.json").read_text())[match]
 
 
-def load_replay(match: str):
+def latest_replay_id(match: str) -> Optional[str]:
     rid = MATCHES.get(match)
+    if rid:
+        return rid
+    db = ROOT / "frc_scorer.db"
+    if not db.exists():
+        return None
+    import sqlite3
+    con = sqlite3.connect(db)
+    row = con.execute(
+        "SELECT id FROM replays WHERE match_key = ? ORDER BY created_at DESC LIMIT 1",
+        (match,),
+    ).fetchone()
+    con.close()
+    return row[0] if row else None
+
+
+def load_replay(match: str):
+    rid = latest_replay_id(match)
     if not rid:
         return None
-    return json.loads((ROOT / f"web/replays/{rid}/meta.json").read_text())
+    p = ROOT / f"web/replays/{rid}/meta.json"
+    return json.loads(p.read_text()) if p.exists() else None
 
 
 def periods_from_clock(samples, fps: float = FPS) -> dict:
@@ -273,79 +300,33 @@ def register_endgame(views: dict, pre: np.ndarray, post: np.ndarray, lay: dict) 
     return out
 
 
-# ---------------------------------------------------------------- trough geometry
-
-
-def trough_geometry(view, zones, faces, slots, offsets) -> list:
-    """SlotGeom-like reads of each visible face's L1 trough: the projected
-    trough box minus every branch slot's silhouette and the banners."""
-    W, H = view.size
-    cam = view.cam_pos
-    face_by_tag = {f.tag_id: f for f in faces}
-    occupied = np.zeros((H, W), np.uint8)
-    for s in slots:
-        p = rr.silhouette(view, s, offsets=offsets)
-        if p is not None:
-            cv2.fillPoly(occupied, [np.round(p).astype(np.int32)], 1)
-    occupied = cv2.dilate(occupied, np.ones((5, 5), np.uint8)) > 0
-    banner = view.mask_image()
-    out = []
-    for zi, z in enumerate(zones):
-        f = face_by_tag[z.tag_id]
-        fac = rgeo.facing(f, cam)
-        if fac < 0.3:
-            continue
-        off = (offsets or {}).get(f"{view.camera}/{z.alliance}/L2")
-        uv, ok = view.project(z.corners, off)
-        if not ok.all():
-            continue
-        if uv[:, 0].min() < 0 or uv[:, 1].min() < 0 or uv[:, 0].max() >= W or uv[:, 1].max() >= H:
-            continue
-        hull = cv2.convexHull(uv.astype(np.float32)).reshape(-1, 2).astype(np.float64)
-        x0, y0 = (int(np.floor(v)) for v in hull.min(0))
-        x1, y1 = (int(np.ceil(v)) + 1 for v in hull.max(0))
-        x1, y1 = min(x1, W), min(y1, H)          # a hull on the last row/column
-        m = np.zeros((y1 - y0, x1 - x0), np.uint8)
-        cv2.fillPoly(m, [np.round(hull - [x0, y0]).astype(np.int32)], 1)
-        keep = (m > 0) & ~occupied[y0:y1, x0:x1] & ~banner[y0:y1, x0:x1]
-        if keep.sum() < 30:
-            continue
-        wgt = keep.astype(np.float32)
-        out.append(rr.SlotGeom(
-            idx=zi, key=f"{z.alliance}_{z.letters}_L1", view=view.name, facing=fac, depth=0.0,
-            poly=hull, x0=x0, y0=y0, x1=x1, y1=y1, core=keep, weight=wgt,
-            ring=np.zeros_like(keep), area=float(m.sum()), eff=float(keep.sum() / max(m.sum(), 1)),
-            masked_frac=0.0, valid=min(1.0, fac), samples=np.zeros((0, 2))))
-    return out
-
-
 # ---------------------------------------------------------------- reads
 
 
 def read_match(match: str, offsets: dict, step: int = SAMPLE_STEP,
-               emp_masks: Optional[dict] = None, masks_mode: str = "none") -> dict:
+               emp_masks: Optional[dict] = None, masks_mode: str = "none",
+               *, views=None, video=None) -> dict:
     """Decode the whole video once; read every slot and trough in every
     panel at every ``step``-th frame."""
     cv2.setNumThreads(2)
-    views = base_views()
+    views = views or base_views()
     slots, faces, zones = slots_and_faces()
-    N, Z = len(slots), len(zones)
+    N = len(slots)
     seam_x = standard_seam_x(views)
     geo_std = {n: geometry(v, slots, offsets) for n, v in views.items()}
-    tro_std = {n: trough_geometry(v, zones, faces, slots, offsets) for n, v in views.items()}
     lay_std = {n: build_view_layers(v, slots, offsets, emp_masks) for n, v in views.items()}
     dil_px = {(n, "std"): _layer_dilate_px_mask(lay_std[n], views[n], slots) for n in CAMERAS}
     lay_eg = {}
     geo_eg, tro_eg, reg, egviews = {}, {}, None, {}
     tries, next_try = 0, 0
-    cap = cv2.VideoCapture(str(video_path(match)))
+    cap = cv2.VideoCapture(str(video or video_path(match)))
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     T = (total + step - 1) // step
+    tro_std = {c: l1.TroughReader(v, zones, faces, slots, offsets, T) for c, v in views.items()}
     arr = {c: {"f_in": np.full((T, N), np.nan, np.float32),
                "f_ring": np.full((T, N), np.nan, np.float32),
                "algae": np.full((T, N), np.nan, np.float32),
-               "valid": np.zeros((T, N), np.float32),
-               "trough": np.full((T, Z), np.nan, np.float32)} for c in CAMERAS}
+               "valid": np.zeros((T, N), np.float32)} for c in CAMERAS}
     # Layered reads (per pixel group): usable, white, and white that stays white.
     larr = {(c, "std"): {k: np.zeros((T, lay_std[c].n_groups), np.uint16) for k in ("u", "w", "p")}
             for c in CAMERAS}
@@ -387,7 +368,8 @@ def read_match(match: str, offsets: dict, step: int = SAMPLE_STEP,
                                            for k in ("u", "w", "p")}
                         pbuf[(c, "eg")] = rr.PersistBuffer(lay_eg[c])
                         dil_px[(c, "eg")] = _layer_dilate_px_mask(lay_eg[c], egviews[c], slots)
-                    tro_eg = {c: trough_geometry(v, zones, faces, slots, offsets) for c, v in egviews.items()}
+                    tro_eg = {c: l1.TroughReader(v, zones, faces, slots, offsets, T)
+                              for c, v in egviews.items()}
                     print(f"  {match}: endgame layout at frame {fi} ({fi / FPS:.1f} s); panels "
                           + ", ".join(f"{c} {r['panel']} scale {r['scale']:.3f} inl {r['inliers']}"
                                       for c, r in reg.items()))
@@ -417,9 +399,7 @@ def read_match(match: str, offsets: dict, step: int = SAMPLE_STEP,
             arr[c]["f_ring"][n, idx] = f_ring
             arr[c]["algae"][n, idx] = rr.read_fraction(algae, geoms)
             arr[c]["valid"][n, idx] = [g.valid for g in geoms]
-            if troughs:
-                tf, _ = rr.read_white(white, troughs)
-                arr[c]["trough"][n, [g.idx for g in troughs]] = tf
+            troughs.push(n, wstrict)
         n += 1
         if n % 500 == 0:
             print(f"  {match}: {n}/{T} samples, {time.time() - t0:.0f} s")
@@ -432,6 +412,8 @@ def read_match(match: str, offsets: dict, step: int = SAMPLE_STEP,
            "trough_keys": np.array([f"{z.alliance}_{z.letters}" for z in zones]),
            "endgame_reg": json.dumps(reg or {}), "offsets": json.dumps(offsets),
            "masks_mode": np.array(masks_mode if emp_masks else "none")}
+    for reader in (*tro_std.values(), *tro_eg.values()):
+        out.update(reader.arrays(n))
     for c in CAMERAS:
         for k, a in arr[c].items():
             out[f"{c}__{k}"] = a[:n]
@@ -802,76 +784,9 @@ def lineup_check(replay, gt_match: dict) -> dict:
 # ---------------------------------------------------------------- L1 trough
 
 
-def _trough_steps(tt: np.ndarray, vv: np.ndarray, t_end: float, min_step: float = 0.06) -> list:
-    """Persistent step-ups in one trough white-fraction series: median level
-    1-5 s after minus 1-5 s before >= ``min_step``, and the level after stays
-    up until ``t_end`` (L1 CORAL lies in the trough for the rest of the match)."""
-    med = np.array([np.median(vv[max(0, i - 10):i + 11]) for i in range(len(vv))])
-    found = []
-    for i in range(len(tt)):
-        b = med[(tt >= tt[i] - 5) & (tt < tt[i] - 1)]
-        a = med[(tt > tt[i] + 1) & (tt <= tt[i] + 5)]
-        if len(b) < 10 or len(a) < 10:
-            continue
-        d = float(np.median(a) - np.median(b))
-        if d < min_step:
-            continue
-        rest = med[(tt > tt[i] + 1) & (tt <= t_end)]
-        if len(rest) < 10 or float(np.median(rest)) - float(np.median(b)) < 0.6 * min_step:
-            continue
-        if found and tt[i] - found[-1][0] <= 4.0:
-            if d > found[-1][1]:
-                found[-1] = (float(tt[i]), d)
-            continue
-        found.append((float(tt[i]), d))
-    return found
-
-
-def trough_events(reads: dict, periods: rt.Periods, gt: dict, tracks) -> dict:
-    """Per-face trough white-area steps; L1 events only when the per-period
-    step counts match TBA's counts exactly for that alliance ("clean"),
-    otherwise L1 is reported as TBA's count only.
-
-    Each camera's series is used alone, the REEF cams only in the standard
-    layout, and samples within 3 s of a layout change are dropped (the panel
-    geometry jumps there). Detections of one face from two cameras within
-    4 s are merged."""
-    t = reads["frames"] / FPS
-    keys = list(reads["trough_keys"])
-    lay = reads["layout"]
-    change = np.zeros(len(lay), bool)
-    for i in np.nonzero(np.diff(lay.astype(int)) != 0)[0]:
-        change |= np.abs(t - t[i + 1]) <= 3.0
-    out = {"by_alliance": {}, "faces": {}}
-    for al in ("blue", "red"):
-        steps = []
-        for zi, k in enumerate(keys):
-            if not k.startswith(al):
-                continue
-            found = []
-            for c in CAMERAS:
-                v = reads[f"{c}__trough"][:, zi]
-                ok = np.isfinite(v) & ~change & (lay == 0 if c != "main" else lay != 2)
-                ok &= (t >= periods.auto_start - 8) & (t <= periods.match_end + 3)
-                if ok.sum() < 100:
-                    continue
-                for ts, d in _trough_steps(t[ok], v[ok], periods.match_end + 2):
-                    if not any(abs(ts - f[0]) <= 4.0 for f in found):
-                        found.append((ts, d, c))
-            found.sort()
-            out["faces"][k] = [(round(a, 2), round(b, 3), c) for a, b, c in found]
-            for ts, d, c in found:
-                if periods.auto_start <= ts <= periods.match_end + 1:
-                    steps.append({"t": ts, "face": k, "step": d, "cam": c, "period": periods.period_of(ts)})
-        tba_auto = gt["reef"][al]["auto"]["trough"]
-        tba_tele = gt["reef"][al]["final"]["trough"]
-        n_auto = sum(1 for s in steps if s["period"] == "auto")
-        n_tele = sum(1 for s in steps if s["period"] == "teleop")
-        clean = n_auto == tba_auto and n_tele == tba_tele
-        out["by_alliance"][al] = {"tba_auto": tba_auto, "tba_teleop": tba_tele,
-                                  "steps_auto": n_auto, "steps_teleop": n_tele,
-                                  "clean": clean, "steps": steps}
-    return out
+def trough_events(reads: dict, periods: rt.Periods, gt: dict, tracks=None) -> dict:
+    """Keep timing evidence independent of robot identity and the TBA totals."""
+    return l1.reconcile(l1.candidates(reads, periods), gt["reef"])
 
 
 # ---------------------------------------------------------------- main run
@@ -1026,18 +941,16 @@ def run_match(match: str, reread: bool = False, offsets_mode: str = "loo",
     trough = trough_events(reads, periods, gt, tracks)
     faces_by_key = {f"{f.alliance}_{f.letters}": f for f in faces}
     for al, tr in trough["by_alliance"].items():
-        if not tr["clean"]:
-            continue
         lineup = [tm.replace("frc", "") for tm in gt["teams"][al]]
-        for stp in tr["steps"]:
+        for stp in tr["timed"]:
             f = faces_by_key[stp["face"]]
             auto = stp["period"] == "auto"
             e = {"slot": f"{stp['face']}_L1", "alliance": al, "branch": f.letters, "level": "L1",
                  "case": "auto" if auto else "teleop", "t": round(stp["t"], 2),
                  "frame": int(round(stp["t"] * FPS)), "clock": periods.clock(stp["t"]),
                  "period": "auto" if auto else "teleop", "conf": None, "conf_level": "low",
-                 "cams": [stp["cam"]], "points": 3 if auto else 2,
-                 "note": "L1 trough step (counts match TBA; face-level only)"}
+                 "cams": stp["cams"], "points": 3 if auto else 2,
+                 "note": "L1 trough addition (first visible, face-level only)"}
             a = (rt.attribute(stp["t"], al, f.center, f.normal, tracks, lineup=lineup)
                  if tracks else None)
             e.update({"team": a["team"] if a else None, "attr_conf": a["conf"] if a else None,
@@ -1049,7 +962,7 @@ def run_match(match: str, reread: bool = False, offsets_mode: str = "loo",
     validation = validate(match, reads, post, sols, events, periods, gt, replay)
     doc = {
         "match": match, "video": str(video_path(match).relative_to(ROOT)), "fps": FPS,
-        "replay_id": MATCHES.get(match), "periods": {
+        "replay_id": latest_replay_id(match), "periods": {
             "auto_start_s": round(periods.auto_start, 2), "auto_end_s": round(periods.auto_end, 2),
             "teleop_start_s": round(periods.teleop_start, 2), "match_end_s": round(periods.match_end, 2),
             "source": pinfo["source"]},
@@ -1130,10 +1043,11 @@ def end_state(reads, post, gt, t_lo, t_hi, snap, slots) -> dict:
     series["fused"] = (post["fused"], post["fused_w"])
     for c, (s, w) in series.items():
         ss = np.where(w[sel] > 0, s[sel], np.nan)
-        with np.errstate(all="ignore"):
-            med = np.nanmedian(ss, axis=0)
-        if not np.isfinite(med).any():
+        visible = np.isfinite(ss).any(axis=0)
+        if not visible.any():
             continue
+        med = np.full(len(slots), np.nan)
+        med[visible] = np.nanmedian(ss[:, visible], axis=0)
         r = _agree(med, truth, slots, ~bm[c])
         r["back"] = _agree(med, truth, slots, bm[c])
         out[c] = r
@@ -1146,6 +1060,7 @@ def validate(match, reads, post, sols, events, periods, gt, replay) -> dict:
     events = [e for e in events if e["level"] != "L1"]
     v = {}
     v["l1_events"] = len(l1_events)
+    v["l1_total"] = sum(r[stage]["trough"] for r in gt["reef"].values() for stage in ("auto", "final"))
     v["end_of_auto"] = end_state(reads, post, gt, periods.auto_end + 0.5, periods.auto_end + 2.5,
                                  "auto", slots)
     v["end_of_match"] = end_state(reads, post, gt, periods.match_end + 1.0, periods.match_end + 3.0,
@@ -1378,6 +1293,7 @@ def print_validation(m: str, v: dict) -> None:
         print(f"  {snap:13} front/L4: " + " | ".join(row))
         if brow:
             print(f"  {'':13} back L2/L3: " + " | ".join(brow))
+    print(f"  L1: {v['l1_events']}/{v['l1_total']} timed")
     e = v["events"]
     print(f"  events: {e['slots_to_time']} slots, high {e['high']} low {e['low']} none {e['none']} "
           f"(untimed {e['untimed']}); outside period {e['outside_period']}; attributed "
