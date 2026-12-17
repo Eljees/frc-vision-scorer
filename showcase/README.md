@@ -22,6 +22,28 @@ scripts/publish_showcase.py  --(JSON + mp4)-->  storage  <--(read)--  showcase/a
 * `storage.py` / `config.py`: local-folder and S3 backends.
 * `static/`: the frontend.
 
+## Hosting guide
+
+The public `/hosting` route reads a self-contained December 16, 2026 snapshot in
+`static/hosting/`. It never contacts a rental API or runs the scorer. The
+three CSVs are public downloads. The ten static SVGs include their own light
+and dark palettes. The dated prices are separate from performance measurements.
+
+`guide.json` holds chart descriptions, the four-match benchmarks and the GPU
+price matrix. `plans.json` contains modeled San Diego event results. Each
+entry identifies a fleet, GPU count, duration multiplier, combined hourly
+rate in USD, total USD, elapsed seconds and warm capacity in matches/hour.
+Live entries also carry median and peak seconds and the 95 waits for the
+trial that hit that peak. Split the publication order at `split` for the two
+days. Config codes are defined in `static/js/hosting.js`.
+
+The local benchmark workspace can refresh these assets with
+`.venv/bin/python data/demo_reel/cd_backend/hosting/src/export_site.py`
+after generating its offline scenarios. The private workspace is not required
+to build or deploy the site. Keep timestamps, rates and explanatory copy in
+sync when updating the snapshot. Run the planner checks with
+`node --test tests/showcase_hosting.test.mjs` on Node 22.
+
 ## Run locally
 
 ```bash

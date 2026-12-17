@@ -7,6 +7,7 @@ import { NotFound } from './data.js';
 const VIEWS = {
   home: () => import('./views/home.js'),
   how: () => import('./views/explainer.js'),
+  hosting: () => import('./views/hosting.js'),
   events: () => import('./views/events.js'),
   event: () => import('./views/event.js'),
   match: () => import('./views/match.js'),
@@ -25,6 +26,7 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 function setNav(name) {
   for (const a of document.querySelectorAll('.site-nav a')) {
     const on = (a.dataset.nav === 'how-it-works' && name === 'how')
+      || (a.dataset.nav === 'hosting' && name === 'hosting')
       || (a.dataset.nav === 'events' && ['events', 'event', 'match', 'team'].includes(name));
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }

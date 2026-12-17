@@ -4,6 +4,7 @@ const SEG = '([^/]+)';
 export const ROUTES = [
   { name: 'home', re: /^\/$/ },
   { name: 'how', re: /^\/how-it-works\/?$/ },
+  { name: 'hosting', re: /^\/hosting\/?$/ },
   { name: 'events', re: /^\/events\/?$/ },
   { name: 'event', re: new RegExp(`^/events/${SEG}/?$`), keys: ['ev'] },
   { name: 'match', re: new RegExp(`^/events/${SEG}/matches/${SEG}/?$`), keys: ['ev', 'mk'] },

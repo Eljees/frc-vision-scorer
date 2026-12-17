@@ -253,6 +253,7 @@ export async function render() {
       h('li', B('Run-to-run noise is real.'), ' The same match processed twice can differ by a few points. Fine for trends, not for counting exact seconds.'),
       lost.length ? h('li', B('Some matches are lost outright.'), ` Across the whole events above, ${lost.length} ${lost.length === 1 ? 'match was' : 'matches were'} lost; each event lists them and why.`) : null,
       h('li', B('Not yet run live.'), ' The live setup (a home PC that downloads each match video as it appears, and rented GPUs processing one match each) is built and has run a whole event unattended overnight, but not during an event yet.')),
+    P('Thinking about running Parallax for your team? ', h('a', { href: '/hosting' }, 'Compare hardware, processing times and event costs'), '.'),
     P('The full source is on ', h('a', { href: 'https://github.com/Paradox2102/frc-vision-scorer' }, 'GitHub'), '. If you want to see the good, middling and bad side by side, every match page with a replay video shows the tracking overlay next to the map it produced.'));
 
   const node = h('div.wrap.page-pad.explainer',

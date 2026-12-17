@@ -1,0 +1,5 @@
+host,schedule,seconds,matches_per_hour,currency,rate,batch_cost,mae,correct
+Runpod · 2 L40S,Independent,1736.663,8.292,USD,2.18,1.05165,3.5,66
+Vast.ai · RTX 5090,Staggered,1916.15,7.515,USD,0.75333,0.40097,3.5,68
+Runpod · 1 L40S,Staggered,2425.074,5.938,USD,1.09,0.73426,3.5,65
+Colab · 1 L4,Sequential,9096.961,1.583,CU,2.73,6.89853,3.5,67

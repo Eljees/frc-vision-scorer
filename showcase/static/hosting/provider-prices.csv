@@ -1,0 +1,34 @@
+date,provider,gpu,vram_gb,usd_hour,usd_20_hours,source
+2026-12-16,Runpod,RTX 3090,24,0.5,10.00,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,RTX 3090,24,0.286,5.72,https://aibadgr.com/v1/capacity/search?gpu=RTX_3090&tier=1&sort=price&limit=10
+2026-12-16,Vast.ai,RTX 3090,24,0.233333,4.67,https://docs.vast.ai/guides/instances/pricing
+2026-12-16,Runpod,RTX 4090,24,0.89,17.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,RTX 4090,24,0.442,8.84,https://aibadgr.com/v1/capacity/search?gpu=RTX_4090&tier=1&sort=price&limit=10
+2026-12-16,Vast.ai,RTX 4090,24,0.433333,8.67,https://docs.vast.ai/guides/instances/pricing
+2026-12-16,Runpod,L4,24,0.69,13.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,L4,24,0.572,11.44,https://aibadgr.com/v1/capacity/search?gpu=L4&tier=1&sort=price&limit=10
+2026-12-16,Jarvislabs,L4,24,0.44,8.80,https://jarvislabs.ai/products/vm
+2026-12-16,Vast.ai,L4,24,0.24,4.80,https://docs.vast.ai/guides/instances/pricing
+2026-12-16,Jarvislabs,A30,24,0.41,8.20,https://jarvislabs.ai/products/vm
+2026-12-16,Lambda,A10,24,1.29,25.80,https://lambda.com/pricing
+2026-12-16,Runpod,RTX 5090,32,1.39,27.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,RTX 5090,32,0.897,17.94,https://aibadgr.com/v1/capacity/search?gpu=RTX_5090&tier=1&sort=price&limit=10
+2026-12-16,Vast.ai,RTX 5090,32,0.622222,12.44,https://docs.vast.ai/guides/instances/pricing
+2026-12-16,Jarvislabs,A100,40,0.89,17.80,https://jarvislabs.ai/products/vm
+2026-12-16,Lambda,A100,40,1.99,39.80,https://lambda.com/pricing
+2026-12-16,Runpod,A40,48,0.59,11.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,A40,48,0.455,9.10,https://aibadgr.com/v1/capacity/search?gpu=A40&tier=1&sort=price&limit=10
+2026-12-16,Runpod,RTX A6000,48,0.69,13.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,RTX A6000,48,0.429,8.58,https://aibadgr.com/v1/capacity/search?gpu=A6000&tier=1&sort=price&limit=10
+2026-12-16,Lambda,RTX A6000,48,1.09,21.80,https://lambda.com/pricing
+2026-12-16,Runpod,RTX 6000 Ada,48,1.09,21.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,RTX 6000 Ada,48,0.962,19.24,https://aibadgr.com/v1/capacity/search?gpu=RTX_6000_ADA&tier=1&sort=price&limit=10
+2026-12-16,Runpod,L40S,48,1.09,21.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,L40S,48,1.027,20.54,https://aibadgr.com/v1/capacity/search?gpu=L40S&tier=1&sort=price&limit=10
+2026-12-16,Vast.ai,L40S,48,0.713333,14.27,https://docs.vast.ai/guides/instances/pricing
+2026-12-16,Runpod,A100,80,2.09,41.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,A100,80,1.547,30.94,https://aibadgr.com/v1/capacity/search?gpu=A100_80GB&tier=1&sort=price&limit=10
+2026-12-16,Jarvislabs,A100,80,1.49,29.80,https://jarvislabs.ai/products/vm
+2026-12-16,Runpod,RTX PRO 6000,96,2.69,53.80,https://www.runpod.io/pricing
+2026-12-16,AI Badgr,RTX PRO 6000,96,2.197,43.94,https://aibadgr.com/v1/capacity/search?gpu=RTX_PRO_6000&tier=1&sort=price&limit=10
+2026-12-16,Jarvislabs,RTX PRO 6000,96,2.19,43.80,https://jarvislabs.ai/products/vm
