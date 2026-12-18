@@ -94,12 +94,23 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - name: Check out release notes from the tagged commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: /docs/releases/
+          sparse-checkout-cone-mode: false
       - name: Publish versioned image index and stable release
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
           docker buildx imagetools inspect "$IMAGE:$VERSION"
           docker buildx imagetools inspect "$IMAGE:$VERSION-rocm"
+          notes="docs/releases/$VERSION.md"
+          if [[ -f "$notes" ]]; then
+            notes_args=(--notes-file "$notes")
+          else
+            notes_args=(--generate-notes --notes "Use \`$IMAGE:$VERSION\` for NVIDIA or \`$IMAGE:$VERSION-rocm\` for AMD ROCm on x86-64. See the installation guide in the tagged checkout.")
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Parallax $VERSION" --generate-notes \
-            --notes "Use \`$IMAGE:$VERSION\` for NVIDIA or \`$IMAGE:$VERSION-rocm\` for AMD ROCm on x86-64. See the installation guide in the tagged checkout."
+            --title "Parallax $VERSION" "${notes_args[@]}"

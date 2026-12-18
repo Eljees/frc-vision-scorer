@@ -46,6 +46,8 @@ With the selected variable set in the shell or checkout's `.env`, **Pull image**
 
 ## Publish a release
 
+To supply the GitHub Release body, commit Markdown at `docs/releases/<version>.md` before tagging, as in [2026.1.0.0](releases/2026.1.0.0.md). Omit the leading `v` from the filename. The workflow sets the title and uses the file as the full release notes. If the tagged commit has no matching file, GitHub generates notes with the Docker image names at the top.
+
 1. Set the [version](../README.md#release-numbering) in `pyproject.toml`, merge the reviewed changes to main, and check [CPU regressions and GPU results](testing.md). Verify the native and Docker paths you intend to advertise.
 2. From that clean commit, create and push the release tag once.
 
@@ -55,7 +57,7 @@ With the selected variable set in the shell or checkout's `.env`, **Pull image**
    git push origin "$tag"
    ```
 
-3. Watch [Publish Parallax](../.github/workflows/release.yml). Only matching version tags qualify. The workflow checks the version and runs CPU tests, then builds on native Linux AMD64 and ARM64 runners. It pushes NVIDIA architecture tags and a separate AMD x86-64 `-rocm` tag, assembles the NVIDIA image index, and creates a GitHub Release with generated notes. A partial build can leave architecture tags. The updater only sees published releases.
+3. Watch [Publish Parallax](../.github/workflows/release.yml). Only matching version tags qualify. The workflow checks the version and runs CPU tests, then builds on native Linux AMD64 and ARM64 runners. It pushes NVIDIA architecture tags and a separate AMD x86-64 `-rocm` tag, assembles the NVIDIA image index, and creates the GitHub Release. A partial build can leave architecture tags. The updater only sees published releases.
 4. Verify both architectures with `docker buildx imagetools inspect ghcr.io/paradox2102/frc-vision-scorer:2026.1.0.0`, substituting the release number. Check a pull from a clean client. Verify GHCR package visibility and repository access if a pull requires authentication. The workflow needs write access to packages and releases. It does not change package visibility.
 
 An image build checks imports. GPU inference on a particular architecture requires a separate test on that hardware. The image is large. Check runner disk space if the NVIDIA base fails to unpack.
