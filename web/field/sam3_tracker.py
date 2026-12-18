@@ -1247,7 +1247,9 @@ class Sam3FieldTracker(MaskFieldTracker):
             raise RuntimeError("SAM 3 video model currently requires CUDA")
 
         if predictor is None:
-            checkpoint = checkpoint or os.environ.get("SAM3_CHECKPOINT") or None
+            if not checkpoint:
+                from web.field.sam3_checkpoint import resolve_sam3_checkpoint
+                checkpoint = resolve_sam3_checkpoint(multiplex=multiplex)
 
             if multiplex:
                 # SAM 3.1 Object Multiplex: joint multi-object propagation

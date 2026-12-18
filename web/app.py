@@ -1325,7 +1325,6 @@ def _sam2_checkpoint_present(size: str) -> bool:
 # has been overwritten").  Only safe with reprompt disabled.  Enable via SAM2_VOS_OPTIMIZED=1.
 SAM2_VOS_OPTIMIZED = os.environ.get("SAM2_VOS_OPTIMIZED", "0") not in ("0", "false", "False")
 SAM3_USE_FA3 = os.environ.get("SAM3_USE_FA3", "0") not in ("0", "false", "False")
-SAM3_CHECKPOINT = os.environ.get("SAM3_CHECKPOINT") or None
 
 # SAM tracking frame rate — the single biggest *controllable* speed lever.  Total SAM
 # time is near-linear in the number of tracked frames, and frame count = source_fps /
@@ -11457,7 +11456,6 @@ class InferenceJob:
                             if _frame_load_workers <= 1:
                                 _frame_load_workers = 0
                             _sam3_kwargs = dict(
-                                checkpoint=SAM3_CHECKPOINT,
                                 device=device,
                                 offload_video_to_cpu=offload_vid,
                                 offload_state_to_cpu=offload_st,
@@ -14312,6 +14310,8 @@ async def _sweep_stale_renders() -> dict:
 async def startup():
     """Initialize database on startup."""
     from database import init_db
+    from web import judge_lifecycle
+    judge_lifecycle.configure_app_reader()
     await init_db()
     _conflict = _staggering_reader_conflict()
     if _conflict:
@@ -18819,10 +18819,11 @@ async def vlm_models_endpoint():
     (env TEAM_READER / runtime override / knob default), so the reader picker
     can name it instead of hard-coding a label that goes stale.
     """
-    from web import vlm_models
+    from web import judge_lifecycle, vlm_models
     # scan_cache_dir touches disk; keep the event loop free.
     rows = await asyncio.to_thread(vlm_models.describe)
     return {"default": vlm_models.DEFAULT_KEY, "models": rows,
+            "local_judge": judge_lifecycle.is_local_jev_url(),
             "default_reader": JobConfig().team_reader}
 
 

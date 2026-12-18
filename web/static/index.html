@@ -129,11 +129,6 @@
                                 <label for="youtubeUrl">YouTube URL:</label>
                                 <input type="text" id="youtubeUrl" placeholder="https://youtube.com/watch?v=...">
                             </div>
-                            <!-- Team-number reader is no longer user-selected: jobs use
-                                 the server default (vllm), the phase-exclusive lifecycle
-                                 starts/stops the vLLM server around the phases that need
-                                 it, and reads fall back to the in-process model
-                                 automatically if it fails to come up. -->
                             <div class="input-group debug-only">
                                 <label for="trackingBackend">Segmentation tracker:</label>
                                 <select id="trackingBackend">
@@ -149,19 +144,16 @@
                                 <label for="teamReader">Bumper reader backend:</label>
                                 <select id="teamReader">
                                     <option value="" selected>Server default</option>
-                                    <option value="jev">Jev (TypeSafe, cloud, no GPU)</option>
+                                    <option value="jev">Configured judge</option>
                                     <option value="vllm">vLLM (local Qwen on GPU)</option>
                                     <option value="clef">Clef (Cloudflare Workers AI, no GPU)</option>
                                 </select>
                                 <small style="color:#889;display:block;margin-top:4px;">
-                                    The server default comes from TEAM_READER (Jev unless the
-                                    server was started with TEAM_READER=vllm). Jev and Clef pick
-                                    the team from the full match roster in the cloud and never
-                                    start vLLM; Jev needs JEV_TYPESAFE_API_TOKEN, Clef needs
-                                    CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN in .env. If a
-                                    cloud reader's quota or auth fails, reads stop for that job
-                                    (no local fallback). vLLM reads on the local GPU with the
-                                    model picked below.
+                                    The local Gemma judge handles live reads and lineup matching
+                                    by default. PARSeq reads digits after tracking. To use hosted
+                                    Jev, set JEV_URL to an empty value and configure
+                                    JEV_TYPESAFE_API_TOKEN on the server. Only the vLLM option
+                                    needs a vLLM server.
                                 </small>
                             </div>
                             <div class="input-group debug-only" id="clefModelGroup" style="display:none;">

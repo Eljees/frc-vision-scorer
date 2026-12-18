@@ -1,0 +1,20 @@
+services:
+  parallax:
+    build:
+      context: ./deploy
+      dockerfile: docker/Dockerfile
+    gpus: all
+    shm_size: 8gb
+    init: true
+    user: "${PARALLAX_UID:-1000}:${PARALLAX_GID:-1000}"
+    ports:
+      - "127.0.0.1:8004:8004"
+    environment:
+      TEAM_READER: jev
+      # Preserve an explicitly empty JEV_URL for hosted TypeSafe Jev.
+      JEV_URL: "${JEV_URL-http://127.0.0.1:8105/v1/systemone}"
+      FRC_HOST: "0.0.0.0"
+      FRC_PORT: "8004"
+    volumes:
+      - .:/workspace/frc
+      - ${HOME}/.cache/parallax:/home/parallax

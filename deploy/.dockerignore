@@ -1,0 +1,9 @@
+*
+!runpod/
+runpod/*
+!runpod/requirements-runpod.txt
+!runpod/requirements-runpod-git.txt
+!runpod/requirements-gemma-judge.txt
+!docker/
+docker/*
+!docker/Dockerfile

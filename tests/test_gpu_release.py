@@ -126,7 +126,7 @@ def test_sam3_field_tracker_builds_on_fresh_thread(monkeypatch):
     monkeypatch.setattr(sam3_tracker, "_install_multiplex_shims", lambda m: None)
 
     for multiplex in (False, True):
-        sam3_tracker.Sam3FieldTracker(device="cuda", multiplex=multiplex)
+        sam3_tracker.Sam3FieldTracker(device="cuda", multiplex=multiplex, checkpoint="ckpt.pt")
         assert build_threads[-1] is not threading.current_thread()
         assert not _cpu_autocast_enabled()
     assert len(build_threads) == 2

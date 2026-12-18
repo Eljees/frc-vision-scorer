@@ -1198,8 +1198,6 @@ class VisionScorer {
                 const firstAvailable = Array.from(select.options).find((o) => !o.disabled);
                 if (firstAvailable) firstAvailable.selected = true;
             }
-            // Team-number reader is server-chosen (vllm default with
-            // in-process fallback); no UI selection remains.
             // Show only the controls that apply to the selected backend.
             const sam3Group = document.getElementById('sam3ChunkGroup');
             const sam2Groups = [
@@ -1245,6 +1243,9 @@ class VisionScorer {
             }
             this._defaultVlmModel = data.default;
             this._defaultTeamReader = data.default_reader || null;
+            this._judgeLabel = data.local_judge ? 'Gemma 4 FRC Judge (local)' : 'Jev (hosted)';
+            const judge = document.querySelector('#teamReader option[value="jev"]');
+            if (judge) judge.textContent = this._judgeLabel;
         } catch (err) {
             console.error('Failed to load VLM model list:', err);
         }
@@ -1269,7 +1270,7 @@ class VisionScorer {
         if (!reader) return;
         const defaultOpt = reader.querySelector('option[value=""]');
         if (defaultOpt) {
-            const names = { jev: 'Jev', vllm: 'vLLM', clef: 'Clef',
+            const names = { jev: this._judgeLabel, vllm: 'vLLM', clef: 'Clef',
                             local: 'local Qwen', deepseek: 'DeepSeek' };
             const d = this._defaultTeamReader;
             defaultOpt.textContent = d

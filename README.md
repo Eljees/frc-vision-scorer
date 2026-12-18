@@ -9,9 +9,13 @@ scouting data: auto paths, heatmaps, cycle counts, defense time and more. No
 human scouters, no cameras or equipment at the event, and no per-event
 training.
 
+**Getting started** · [Compatibility chart](#compatibility-chart) ·
+[Minimum specs](#minimum-specs) · [Install](#install) ·
+[DGX Spark and Docker](#nvidia-docker) · [Cloud GPUs](#running-in-the-cloud)
+
 Built by FRC Team 2102 (Team Paradox) during the 2026 REBUILT season. It's a
-work in progress: detection, location and identity work well; per-robot
-scoring doesn't exist yet.
+work in progress. Tracking and identity are the best-tested parts. Treat
+individual scoring estimates as experimental.
 
 - **Demo reel** (20 minutes of the whole 2026 Curie Division, good, middling
   and bad): https://youtu.be/ZpAQoMeAiNk
@@ -27,8 +31,11 @@ scoring doesn't exist yet.
 - [How It Works](#how-it-works)
 - [How It's Tested](#how-its-tested)
 - [Limitations](#limitations)
-- [Hardware](#hardware)
+- [Compatibility chart](#compatibility-chart) and [minimum specs](#minimum-specs)
 - [Install](#install)
+  - [Code and keys](#get-the-code)
+  - [NVIDIA Docker and DGX Spark](#nvidia-docker)
+  - [Native Linux and macOS](#native-installs)
 - [Model Weights](#model-weights)
 - [Running Locally](#running-locally)
 - [Running in the Cloud](#running-in-the-cloud)
@@ -55,9 +62,10 @@ scoring doesn't exist yet.
 5. **Use.** A replay video with overlays and a top-down map, per-team auto
    paths and heatmaps, event-wide rankings, and a JSON export.
 
-A full match takes about 5 minutes on a rented RTX 5090, or 7-9 minutes on a
-home RTX 3090. On an AMD RX 7900 XTX (ROCm) it takes about 22 minutes
-(see [AMD GPUs](#amd-gpus-rocm)).
+Match time depends on the GPU, CPU, tracking rate and reader. Our
+[10 fps comparison](deploy/runpod/README.md#parallel-camera-tracking) took
+30 minutes on a desktop RTX 3090 and 24 minutes on a RunPod L40S for the
+same match, including final team labels. Older runs below used different settings.
 
 ## Results So Far
 
@@ -73,7 +81,7 @@ is deliberate.
 straight from the TBA videos:
 
 - 137 of 138 matches processed in 16.7 hours on one RTX 3090 (median 7.5
-  minutes a match), with about $8 of Jev reads for the whole event.
+  minutes a match), with about $8 of reads for the whole event when using hosted Jev.
 - 86% of robot time tracked and 79% of that named, in line with the
   hand-tracked numbers. About 1% of named time has the wrong team, estimated
   by an automatic auditor that checked about 4,400 sampled moments.
@@ -95,7 +103,7 @@ The broadcast cameras are the same at every event, but their angles aren't,
 and they get bumped mid-event. Calibration solves each camera's position,
 angle and lens distortion from the AprilTags and the known field layout. Most
 tags are too small on the stream to decode, so the app finds tag-shaped
-squares, has Jev confirm each one is a tag, and uses the field map to work out
+squares, asks the configured judge to confirm each tag, and uses the field map to work out
 which tag it must be. It runs automatically when an event is loaded; you
 review the overlay at `/calibrate` and confirm it, or correct it by hand.
 
@@ -144,11 +152,9 @@ same alliance apart, so everything else only supports it.
 
 ![How a track gets a team number: live reads during the match, then a hindsight relabel at the end](docs/blog/img/diagram_identity.png)
 
-- **Jev**, a hosted "decision model" from TypeSafe: given an image and a
-  multiple-choice question ("which of these 3 teams is this, or is it
-  unreadable?") it returns a probability per answer. About 0.2 s and a
-  fraction of a cent per read, and it can't invent a team that isn't an
-  option.
+- **Our FRC Judge** (Gemma 4 E4B with the v3 LoRA adapter) runs locally by
+  default. For live bumper reads it chooses from the roster or declines to
+  identify the robot. Hosted TypeSafe Jev is an opt-in alternative.
 - **Our digit reader** (PARSeq, fine-tuned on about 54,000 bumper crops from 15
   events across 2024-2026). On events it never saw, it gets about 92% of
   readable bumpers right and is wrong on under 0.5%; otherwise it declines.
@@ -159,8 +165,8 @@ same alliance apart, so everything else only supports it.
 During the match, a team locks after 3 agreeing reads and unlocks after 2
 contradicting ones; a confidently wrong lock is much worse than an
 unconfident one. After the match, the **hindsight relabel** cuts every track
-into short windows, reads digits in each, builds a "lineup card" of each
-robot *from this match* out of the sure reads, and has Jev match the
+into short windows, reads digits with PARSeq, builds a "lineup card" of each
+robot *from this match* out of the sure reads, and has the judge match the
 remaining windows against it. Anything still unsure stays unlabelled.
 
 Many event streams are **interlaced** (each frame is two half-frames 1/60 s
@@ -214,71 +220,205 @@ beats that noise and no match gets worse.
 - Corner cameras sit too close and too low to cover the field ends well, and
   the event banner covers part of their view.
 - Run-to-run noise is a few points. Fine for trends, not for exact seconds.
-- No per-robot scoring. Detection, location and identity carry over to every
-  game; scoring will be built for the 2027 game once it's revealed.
+- Scoring depends on the game. Individual point estimates have less
+  validation than robot positions and team labels.
 
 ## Hardware
 
-| | |
-|---|---|
-| GPU | NVIDIA with 24 GB VRAM recommended (RTX 3090/4090/5090 class). Peak use is about 13 GB with the defaults. CUDA 12.8 builds: Ampere, Ada, Hopper and Blackwell all work. |
-| AMD GPU | RX 7900 XTX (RDNA3, 24 GB) works with the ROCm 7.1 PyTorch wheels: about 22 minutes a match, 10 GB peak VRAM. See [AMD GPUs](#amd-gpus-rocm). Other AMD GPUs are untested. |
-| CPU | The default pipeline uses about 3–4 cores per match. For hosts with slower cores and spare GPU memory, try [parallel camera tracking](#parallel-camera-tracking). |
-| RAM | 32 GB or more. |
-| Disk | About 20 GB for the environment and model caches, plus about 120 MB per match video. |
-| OS | Linux x86_64 (developed on Ubuntu-based Pop!_OS). |
+### Compatibility chart
+
+**Team tested** means Team 2102 ran the listed workload. **Community confirmed**
+means a contributor reported a successful run. **Expected** means the software
+targets that platform and we still need a complete match result. The last column
+gives the reader configuration to use when you follow [Install](#install).
+
+| System | Evidence | What ran | Setup and team reader |
+|---|---|---|---|
+| Linux x86_64, RTX 3090 (24 GB) | Team tested | Full match with SAM 3, PARSeq and Gemma. Docker also passed model checks. | [Native NVIDIA](#nvidia-linux) or [Docker](#nvidia-docker), local Gemma |
+| Linux x86_64, RTX 5090 (32 GB) or L40S (48 GB) | Team tested | Four-match batches on Vast.ai and RunPod | [Cloud](#running-in-the-cloud), local Gemma |
+| Google Colab, NVIDIA L4 | Team tested | Four matches run sequentially | [Native NVIDIA](#nvidia-linux) in a GPU runtime, one match at a time |
+| Apple Silicon, M5 Pro (24 GB unified), macOS 14+ | Team tested | Full match on Metal with hosted Jev | [Mac](#apple-silicon-macs), PARSeq and hosted Jev |
+| Linux x86_64, AMD RX 7900 XTX (24 GB) | Community confirmed by Team 4481 | Full match on ROCm 7.1 with Jev reads off. Local Gemma unverified. | [AMD](#amd-gpus-rocm), opt into hosted Jev for judge calls |
+| DGX Spark, GB10 (Linux ARM64) | Expected | ARM64 dependencies resolve. A community member reported partial startup with a tracking fallback. | [Docker](#nvidia-docker), local Gemma. Run the GPU check first. |
+| Other NVIDIA CUDA GPUs, e.g. RTX 4090, A40, A100 and H100 | Expected with sufficient memory | Same CUDA path as the tested Linux systems | [Native NVIDIA](#nvidia-linux) or [cloud](#running-in-the-cloud) |
+| Other Apple Silicon Macs or ROCm-compatible RDNA3 cards | Expected with sufficient memory | No full-match result for these models | [Mac](#apple-silicon-macs) or [AMD](#amd-gpus-rocm), hosted Jev |
+
+CPU-only machines cannot run the default SAM 3 tracker. We have no verified
+native Windows setup. A working web page alone does not establish GPU support.
+
+### Minimum specs
+
+These are **practical planning targets** for Linux with local Gemma. We have
+not established a hard lower limit. A hosted reader reduces GPU memory use,
+but the tracker still needs a GPU.
+
+| Resource | One match at a time | Recommended for overlapping matches |
+|---|---|---|
+| GPU memory | 24 GB | 48 GB |
+| CPU | 4 fast cores | 16 vCPUs |
+| System RAM | 32 GB | 64 GB |
+| Free SSD space | 60 GB | 150 GB |
+| Gemma | Load after tracking (default) | Keep resident if memory allows |
+
+Allow extra space for saved replays and about 120 MB per source video. On
+a Mac, the CPU and GPU share memory. Our smallest tested Mac had 24 GB
+unified memory, with about 12 GB available to Parallax. The Linux RAM and
+VRAM figures do not add together on a Mac or Spark.
+
+See [the batch results](showcase/static/hosting/benchmark.csv) and
+[full-match measurements](deploy/runpod/README.md#parallel-camera-tracking)
+for the hardware, settings and timing differences.
 
 ## Install
 
-### 1. System packages
+### What the current pipeline needs
+
+| Stage | Default | Where it comes from |
+|---|---|---|
+| Event schedule, rosters and video links | The Blue Alliance | A TBA read key and network access |
+| Detection and identity tracking | det_v5 detectors, S4 robot embedder, SAM 3 | Git LFS for our models, a separate gated Hugging Face download for SAM 3 |
+| Live bumper reads and lineup matching | Local Gemma 4 E4B FRC Judge on NVIDIA | Gemma base model from Hugging Face and our v3 adapter from Git LFS |
+| Post-match digit reads | PARSeq (S1) and the bumper detector | Git LFS, including when you choose hosted Jev |
+| Announcer notes, when audio and a roster are available | Whisper and the local Gemma judge | Additional model download. Set `ANNOUNCER=0` to skip. Hosted Jev skips this stage. |
+
+**You do not need vLLM, Qwen or a Jev subscription for the default NVIDIA
+setup.** The local judge uses a separate Python environment. Docker and
+the cloud bootstrap install it for you. The native NVIDIA instructions
+install it alongside the tracker. Internet access is still needed for TBA,
+videos and first-use downloads.
+
+### Get the code
+
+Install Git and Git LFS on the machine where you clone the project. On
+Ubuntu or Debian use `sudo apt install git git-lfs`. On macOS use
+`brew install git git-lfs`. Then run the following in a terminal.
 
 ```bash
-sudo apt install git git-lfs ffmpeg tesseract-ocr tesseract-ocr-eng libgl1 libglib2.0-0 curl unzip
 git lfs install
-curl -LsSf https://astral.sh/uv/install.sh | sh    # Python package manager
-curl -fsSL https://deno.land/install.sh | sh        # JavaScript runtime yt-dlp needs for YouTube
-```
-
-You also need an NVIDIA driver that supports CUDA 12.8.
-
-### 2. Clone
-
-```bash
 git clone https://github.com/Paradox2102/frc-vision-scorer.git
 cd frc-vision-scorer
-ls -lh runs/train/*/weights/best.pt data/teacher/models/*.pt   # 20-52 MB each, not 1 KB pointers
-git lfs pull                                                   # only if they're tiny
+git lfs pull
+cp -n .env.example .env
 ```
 
-### 3. Python environment
+Run the remaining commands from this directory. If the detector or reader
+weights listed under [Model Weights](#model-weights) are a few hundred bytes,
+they are LFS pointers. Run `git lfs pull` before starting a job.
 
-This is the same pinned recipe the cloud bootstrap uses
-(`deploy/runpod/bootstrap.sh`):
+### Choose the reader and set the keys
+
+Edit `.env` in the repository root. Keep this file private.
+
+1. Set `TBA_API_KEY` to a [TBA read key](https://www.thebluealliance.com/account).
+2. Request access to [facebook/sam3](https://huggingface.co/facebook/sam3).
+   Once approved, set `HF_TOKEN` to a [read token](https://huggingface.co/settings/tokens)
+   from that account. If you already have `sam3.pt`, you can set
+   `SAM3_CHECKPOINT` to its readable path instead.
+3. Choose **one** judge configuration below.
+
+**Local Gemma on NVIDIA.** Leave both `JEV_URL` and `JEV_TYPESAFE_API_TOKEN`
+commented out. The app starts the judge on demand at
+`http://127.0.0.1:8105/v1/systemone`. Leave `JUDGE_PHASE_EXCLUSIVE=1`
+on 24 GB GPUs so SAM 3 and Gemma take turns using the GPU.
+
+**Hosted TypeSafe Jev.** Use this option for the Mac setup and for judge
+calls on AMD. It is also available on NVIDIA. Uncomment both lines in
+`.env`, leave the first value empty and supply your own token. Hosted
+calls send image crops to TypeSafe and may incur charges.
+
+```dotenv
+JEV_URL=
+JEV_TYPESAFE_API_TOKEN=your-token
+```
+
+Both judges use the same `TEAM_READER=jev` client. **Unset** `JEV_URL` selects
+local Gemma. **Empty** `JEV_URL=` selects hosted Jev. The app does not switch
+to the paid service if the local model fails. Restart after changing `.env`.
+
+### NVIDIA Docker
+
+Use this path for **DGX Spark** or an NVIDIA Linux host with Docker GPU
+support. It uses NVIDIA's native ARM64 or x86_64 PyTorch image with CUDA 13.1.
+Skip the native Python installation. See the [Docker guide](deploy/docker/README.md)
+for driver checks, file ownership and cache mounts.
+
+```bash
+mkdir -p "$HOME/.cache/parallax"
+docker compose build
+docker compose run --rm parallax python -m deploy.docker.check
+docker compose up
+```
+
+The check tracks a synthetic object with SAM 3 and runs PARSeq and the
+selected local judge. It makes no paid API calls. Open
+[localhost:8004](http://localhost:8004) and [try one match](#scouting-an-event).
+Use `docker compose down` to stop. The checkout holds results and
+`~/.cache/parallax` retains downloaded models. For a remote Spark, run
+`ssh -N -L 8004:localhost:8004 user@spark-host` on your laptop.
+
+### Native installs
+
+Install the tools for your OS, then run **one** GPU recipe and
+[finish the installation](#finish-the-native-install). The pinned
+requirements include runtime packages missing from `pyproject.toml`.
+
+**Ubuntu or Debian** (NVIDIA or AMD)
+
+```bash
+sudo apt install ffmpeg tesseract-ocr tesseract-ocr-eng libgl1 libglib2.0-0 curl unzip
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -fsSL https://deno.land/install.sh | sh
+export PATH="$HOME/.local/bin:$HOME/.deno/bin:$PATH"
+```
+
+**macOS** (Apple Silicon)
+
+```bash
+brew install ffmpeg tesseract deno uv
+```
+
+#### NVIDIA Linux
+
+Use a driver compatible with CUDA 12.8. Check that `nvidia-smi` lists the
+GPU. These commands target x86_64 Linux.
 
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python --index-strategy unsafe-best-match \
-  --override deploy/runpod/requirements-runpod-overrides.txt -r deploy/runpod/requirements-runpod.txt
-uv pip uninstall --python .venv/bin/python opencv-python
-uv pip install --python .venv/bin/python --reinstall --no-deps opencv-python-headless==4.10.0.84
-SAM2_BUILD_CUDA=0 uv pip install --python .venv/bin/python --no-deps --no-build-isolation \
-  -r deploy/runpod/requirements-runpod-git.txt
+  --override deploy/runpod/requirements-runpod-overrides.txt \
+  -r deploy/runpod/requirements-runpod.txt
 ```
+
+For **local Gemma**, also run the next block. The judge requires a newer
+Transformers version than the app. Skip this block if you chose hosted Jev.
+
+```bash
+uv venv --python 3.12 .venv-gemma4
+uv pip install --python .venv-gemma4/bin/python --index-strategy unsafe-best-match \
+  -r deploy/runpod/requirements-gemma-judge.txt
+```
+
+Continue to [finish the native install](#finish-the-native-install).
 
 #### AMD GPUs (ROCm)
 
-Replace the first `uv pip install` above with the ROCm wheels of the same torch
-pins, then run the remaining lines unchanged. The `grep` drops the CUDA index and
-the torch pins from the pinned list, so everything else stays in step with it:
+Use Linux x86_64 with ROCm 7.1. Check that `rocminfo` sees the card.
+The command below switches the PyTorch index and both GPU wheel pins
+to ROCm in a temporary copy. Keep the NVIDIA judge environment out of
+this install and [configure hosted Jev](#choose-the-reader-and-set-the-keys).
 
 ```bash
-uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/rocm7.1 \
-  torch==2.10.0+rocm7.1 torchvision==0.25.0+rocm7.1
-grep -vE '^(--extra-index-url|torch==|torchvision==)' deploy/runpod/requirements-runpod.txt \
-  > /tmp/requirements-rocm.txt
-uv pip install --python .venv/bin/python \
-  --override deploy/runpod/requirements-runpod-overrides.txt -r /tmp/requirements-rocm.txt
+uv venv --python 3.12 .venv
+sed 's/cu128/rocm7.1/g' deploy/runpod/requirements-runpod.txt > .venv/requirements-rocm.txt
+uv pip install --python .venv/bin/python --index-strategy unsafe-best-match \
+  --override deploy/runpod/requirements-runpod-overrides.txt \
+  -r .venv/requirements-rocm.txt
 ```
+
+Continue to [finish the native install](#finish-the-native-install).
+
+<details>
+<summary>RX 7900 XTX benchmark and automatic ROCm optimizations</summary>
 
 Three things in the app make RDNA3 cards fast enough, all automatic on ROCm:
 
@@ -304,30 +444,50 @@ Measured on an RX 7900 XTX (Ryzen 7 9800X3D, 2026cur qm8, Jev reads off):
 | + Triton attention | 0.22-0.28 s/frame | 24 min |
 | + value projection after attention | 0.21-0.23 s/frame | 22 min |
 
-On distributions that ship Tesseract without English data (Arch: install
-`tesseract-data-eng`), point `TESSDATA_PREFIX` at a directory holding
-`eng.traineddata`.
+</details>
 
-### 4. API keys
+#### Apple Silicon Macs
+
+Use macOS 14 or later and [configure hosted Jev](#choose-the-reader-and-set-the-keys).
+The app picks Metal (MPS) automatically. Use base SAM 3 and keep
+`SAM3_MULTIPLEX`, `SAM3_COMPILE`, `SAM3_PARALLEL_VIEWS` and
+`SAM3_VIEW_PROCESSES` off. The local Gemma and vLLM launchers require CUDA.
 
 ```bash
-cp .env.example .env
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python --index-strategy unsafe-best-match \
+  --override deploy/runpod/requirements-runpod-overrides.txt \
+  --override deploy/mac/requirements-mac-overrides.txt \
+  -r deploy/runpod/requirements-runpod.txt
 ```
 
-Then fill in:
+On the M5 Pro, matches took 38–63 minutes. Curie QM8 at 10 fps took 63
+minutes with 85% coverage and 0.30 m median position error. Keep the pinned
+SAM 3 revision. [The Mac adapter](web/field/sam3_mps.py) adjusts that
+revision in memory at import time and leaves installed files unchanged.
 
-| Key | Needed for |
-|---|---|
-| `TBA_API_KEY` | Required. Event schedules, rosters and match videos. Get a read key at https://www.thebluealliance.com/account. |
-| `HF_TOKEN` | Required. SAM 3's weights are gated: request access to [`facebook/sam3`](https://huggingface.co/facebook/sam3) on Hugging Face, then create a read token. Without it, tracking falls back to a plain Kalman tracker. |
-| `JEV_TYPESAFE_API_TOKEN` | Required for team numbers. Jev does the live bumper reads, the lineup matching and the tag checks during calibration. Without it, jobs run but robots stay unnamed. |
-| `RUNPOD_API`, `VASTAI_API` | Only for renting cloud GPUs. They stay on your machine and are never copied to a server. |
+#### Finish the native install
 
-The app loads `.env` itself; there's no need to export it.
+All three native recipes finish here. Restore the pinned headless OpenCV
+build, then install the two Meta packages without replacing your GPU wheels.
+
+```bash
+uv pip uninstall --python .venv/bin/python opencv-python
+uv pip install --python .venv/bin/python --reinstall --no-deps \
+  "$(grep '^opencv-python-headless==' deploy/runpod/requirements-runpod.txt)"
+SAM2_BUILD_CUDA=0 uv pip install --python .venv/bin/python --no-deps --no-build-isolation \
+  -r deploy/runpod/requirements-runpod-git.txt
+.venv/bin/python -c 'from web.device import best_device; print(best_device())'
+```
+
+Expect `cuda` for NVIDIA **or ROCm**, and `mps` for Apple Silicon. If you see
+`cpu`, check the driver and the selected PyTorch wheels before starting a match.
+On NVIDIA you can also run `.venv/bin/python -m deploy.docker.check` to load
+the models and check inference. Continue to [Start and stop](#start-and-stop).
 
 ## Model Weights
 
-Every model we trained ships in the repo through Git LFS. A clone gets the ones the pipeline loads; older and ablation
+Every model we trained ships in the repo through Git LFS. A default clone gets the active weights, and older and ablation
 models stay as small pointer files until you run `git lfs pull -I "*" -X ""`. The ones in use are also on Hugging Face
 under [TeamParadox](https://huggingface.co/TeamParadox), with model cards. Third-party models download themselves on first
 use.
@@ -349,9 +509,10 @@ use.
 | Fuel piece detector | `models/fuel_yolo26s.pt` | [parallax-fuel-detector](https://huggingface.co/TeamParadox/parallax-fuel-detector) |
 | Fuel launch detector | `models/fuel_launch_net.pt` | [parallax-fuel-launch](https://huggingface.co/TeamParadox/parallax-fuel-launch) |
 | Person detector (downloaded) | `yolo26n.pt`, from Ultralytics | |
-| SAM 3 (downloaded) | Hugging Face [`facebook/sam3`](https://huggingface.co/facebook/sam3), gated: needs `HF_TOKEN` | |
-| DINOv3 (downloaded) | Hugging Face `timm/vit_small_patch16_dinov3.lvd1689m` | |
+| SAM 3 (downloaded) | `config.json` and `sam3.pt` from gated [`facebook/sam3`](https://huggingface.co/facebook/sam3), or a local `SAM3_CHECKPOINT` | |
+| DINOv3 (optional alternative to S4) | Hugging Face `timm/vit_small_patch16_dinov3.lvd1689m` | |
 | Gemma 4 E4B, base of the FRC Judge (downloaded) | Hugging Face [`google/gemma-4-E4B-it`](https://huggingface.co/google/gemma-4-E4B-it) | |
+| Whisper (announcer notes only) | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | |
 
 The training sets are on Hugging Face too, in YOLO format:
 [det_v5](https://huggingface.co/datasets/TeamParadox/parallax-det-v5) (det_v4's set is a subset),
@@ -364,14 +525,22 @@ simulator are left out, so the fuel detector and field keypoint sets are not pub
 
 ### Start and stop
 
+For a native install, start the app from the repository root. It has no
+login, so bind it to loopback on a shared network.
+
 ```bash
-web/start_all.sh    # starts the app in the background on http://localhost:8004
-web/stop_all.sh
+FRC_HOST=127.0.0.1 web/start_all.sh
 ```
+
+Open [localhost:8004](http://localhost:8004). Use `web/stop_all.sh` to stop
+the app and its local readers. For foreground logs use
+`FRC_HOST=127.0.0.1 .venv/bin/python web/app.py` instead of the start script.
+Docker users should use the [Compose commands](#nvidia-docker).
 
 | What | Where |
 |---|---|
-| App log | `/tmp/frc-vision-dev.log` |
+| App log (background launcher) | `/tmp/frc-vision-dev.log` |
+| Local Gemma log | `/tmp/frc-judge.log` |
 | App PID | `/tmp/frc-vision-dev.pid` |
 | Database | `frc_scorer.db` (SQLite, project root) |
 | Port | 8004 (`FRC_PORT` to change) |
@@ -389,6 +558,19 @@ web/stop_all.sh
    Replays tab.
 5. **Scout** at `/scouting`: auto paths, heatmaps and rankings for every team
    with processed matches.
+
+### Check the first match
+
+Before queuing an event, open the replay and confirm that tracks have team
+numbers. Check the job warnings if you see any of the following.
+
+| Symptom | What to check |
+|---|---|
+| “Falling back to Kalman tracking” with a Hub error | The default SAM 3 loader needs both `config.json` and `sam3.pt`. Check gated access, `HF_TOKEN`, network access and the cache **where the app runs**. Git LFS cannot supply these files. [Docker troubleshooting](deploy/docker/README.md#if-tracking-falls-back-to-kalman) |
+| Local judge fails to start | Check the judge log, the `.venv-gemma4` install on native NVIDIA, the v3 adapter and free GPU memory. The first run needs to download the Gemma base weights. |
+| Hosted reads fail | Check the empty `JEV_URL=` setting, the TypeSafe token and account credits. The local judge does not need a TypeSafe token. |
+| Tiny weight files or missing detector | Run `git lfs pull` from the checkout mounted or copied to the server. |
+| Missing scoreboard text | Run `tesseract --list-langs` and look for `eng`. If needed set `TESSDATA_PREFIX` to the directory holding `eng.traineddata`. |
 
 ### Processing a whole event
 
@@ -412,8 +594,8 @@ time. Run one app per job, sharing a lock file:
 
 ```bash
 export SAM_PHASE_LOCK_FILE=/tmp/frc-sam-phase.lock
-FRC_PORT=8004 .venv/bin/python web/app.py > /tmp/frc-8004.log 2>&1 &
-FRC_PORT=8005 .venv/bin/python web/app.py > /tmp/frc-8005.log 2>&1 &
+FRC_HOST=127.0.0.1 FRC_PORT=8004 .venv/bin/python web/app.py > /tmp/frc-8004.log 2>&1 &
+FRC_HOST=127.0.0.1 FRC_PORT=8005 .venv/bin/python web/app.py > /tmp/frc-8005.log 2>&1 &
 ```
 
 and send matches to both ports. `MAX_CONCURRENT_JOBS=2` in a single app also
@@ -441,7 +623,7 @@ On a many-core GPU host, enable **sam3_view_processes** under Tracking backend
 in Settings, or launch the server with the following command.
 
 ```bash
-SAM3_VIEW_PROCESSES=1 .venv/bin/python web/app.py
+FRC_HOST=127.0.0.1 SAM3_VIEW_PROCESSES=1 .venv/bin/python web/app.py
 ```
 
 This runs up to three cameras from the same match in separate Python
@@ -469,26 +651,29 @@ This option is independent of parallel camera tracking and defaults to off.
 To enable both from the command line, run
 
 ```bash
-SAM3_VIEW_PROCESSES=1 PARALLEL_ANALYSIS=1 .venv/bin/python web/app.py
+FRC_HOST=127.0.0.1 SAM3_VIEW_PROCESSES=1 PARALLEL_ANALYSIS=1 .venv/bin/python web/app.py
 ```
 
 ## Running in the Cloud
 
-With serial tracking, the GPU can sit about 25% busy. One match per server
-on several cheap servers scales almost linearly.
-An RTX 5090 on vast.ai (about $0.75-1.00 an hour) ran a match in about 5
-minutes; a $2.69/hour RTX PRO 6000 took about 6.
+Start with [the checkout and keys](#get-the-code) on your own machine.
+For a single rented GPU you need Python 3.12, SSH with a key pair and the
+Git LFS weights locally. The remote bootstrap installs the GPU environments.
+Use `--no-vllm` for the default PARSeq and Gemma pipeline. Add `--no-judge`
+and supply `JEV_TYPESAFE_API_TOKEN` if you want hosted Jev instead.
 
-`deploy/runpod/runpod_cli.py` creates the server, ships the code, your `.env`
-and the model weights, installs everything, and starts the app. Full details
-are in [deploy/runpod/README.md](deploy/runpod/README.md).
+The [deployment CLI](deploy/runpod/README.md) ships code, weights and selected
+credentials to the server. It prompts for server keys unless you opt into
+`--secrets-from-env`. Keep `RUNPOD_API` and `VASTAI_API` on your own machine.
 
 ```bash
-alias rp='.venv/bin/python deploy/runpod/runpod_cli.py'
+alias rp='python3.12 deploy/runpod/runpod_cli.py'
 ```
 
-The app has no login, so servers only expose SSH; you reach the UI through an
-SSH tunnel (`rp tunnel`, then http://localhost:8014).
+Expose only SSH and use `rp tunnel --reconnect` to reach the app at
+[localhost:8014](http://localhost:8014). Run the commands below one at a time.
+After scouting, use `rp pull`, verify your results and then run
+`rp terminate` to stop rental charges.
 
 ### vast.ai
 
@@ -497,10 +682,8 @@ account.
 
 ```bash
 rp vast-offers --gpu "RTX 5090" --max-dph 0.8      # pick an offer ID (fast CPUs listed first)
-rp up --provider vast --offer OFFER_ID
+rp up --provider vast --offer OFFER_ID --no-vllm
 rp tunnel --reconnect                              # UI at http://localhost:8014
-rp pull                                            # copy results to data/runpod_pull/<id>/
-rp terminate
 ```
 
 The host's container RAM limit can kill the server with no traceback, and the
@@ -512,10 +695,9 @@ Add `RUNPOD_API` to `.env`.
 
 ```bash
 rp gpus                                            # types, VRAM, prices, stock
-rp up --gpu "NVIDIA GeForce RTX 5090"              # or any type from `rp gpus`
+rp up --gpu "NVIDIA GeForce RTX 5090" --no-vllm              # or any type from `rp gpus`
 rp tunnel --reconnect
 rp status          # or: rp logs -f, rp ssh, rp push (re-ship code)
-rp pull && rp terminate
 ```
 
 ### Any other Linux GPU server
@@ -525,12 +707,13 @@ any Ubuntu/Debian x86_64 machine with root and an NVIDIA driver for CUDA 12.8:
 
 1. Copy the repo to `/workspace/frc` (or set `FRC_WS` to another directory
    that contains it as `frc/`).
-2. Copy your `.env` in, and run `git lfs pull` there if the model weights came
-   across as small pointer files.
+2. Create a server `.env` with the TBA and Hugging Face keys only for the
+   default setup. Run `git lfs pull` if the weights are small pointer files.
 3. Run `bash deploy/runpod/bootstrap.sh --no-vllm`. It installs packages and
    the Python environment, prefetches SAM 3 and the other downloads, and
    starts the app on port 8004 (log in `$FRC_WS/logs/server.log`).
-4. Reach it with `ssh -L 8014:localhost:8004 user@host`.
+4. Reach it with `ssh -N -L 8014:localhost:8004 user@host`. Use
+   `bash deploy/runpod/serve.sh stop` on the server to stop the app.
 
 ### A whole past event on a swarm
 
@@ -557,7 +740,7 @@ Rehearse first by replaying a past event's schedule:
 
 At about 5 minutes a match and quals every 7 minutes, two RTX 5090s keep up
 with room to catch up after a backlog: roughly $40-55 of GPU time for a
-3-day event, plus about $8 of Jev reads. Live mode has been tested against a
+3-day event. Hosted Jev adds about $8 if selected. Live mode has been tested against a
 local server and a full-event rehearsal, but not yet at a live event.
 
 ## Configuration
@@ -568,11 +751,14 @@ per-job override. The full list with defaults and notes is in
 
 | Variable | What it does |
 |---|---|
-| `TEAM_READER` | Live bumper reader: `jev` (default), or `vllm` for a fully local Qwen reader (set up with `deploy/runpod/setup_vllm.sh`; needs a separate `.venv-vllm`). |
+| `TEAM_READER` | `jev` is the client shared by the local Gemma judge (default) and hosted Jev. `JEV_URL` selects the endpoint. The optional `vllm` backend runs Qwen for live reads in a separate `.venv-vllm`. |
+| `WINDOW_LABELS_READER` | `student_only` (default) uses PARSeq for post-match digit reads. The judge handles lineup matching. |
 | `SAM3_TRACK_FPS` | Tracking frame rate; the main speed-vs-quality trade-off. |
 | `ROBOT_EMBEDDER` | `s4` (our embedder, default) or `dinov3`. |
 | `AUTO_CALIB_ON_LOAD` | `1` (default) calibrates automatically when an event loads. |
+| `FRC_HOST` | Native server bind address. Set to `127.0.0.1` for local use. The default `0.0.0.0` listens on all interfaces. Docker publishes the port only on host loopback. |
 | `FRC_PORT` | Web server port (default 8004). |
+| `ANNOUNCER` | `1` by default. Set `0` to skip local audio transcription and notes. |
 
 ## Project Structure
 
@@ -584,6 +770,8 @@ web/                    FastAPI app, job runner and UI (/, /calibrate, /scouting
   students/             runtime for our digit reader and robot embedder
   scouting/             scouting metrics (auto paths, heatmaps, rankings)
   static/               frontend
+deploy/docker/          NVIDIA runtime image and GPU check for Compose
+deploy/mac/             Apple Silicon Python package overrides
 deploy/runpod/          cloud CLI: RunPod and vast.ai servers, swarm batch and live mode
 scripts/                training, ground truth, scoring, audits and the demo reel
   teacher/              crop harvesting and teacher/student training

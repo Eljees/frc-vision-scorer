@@ -13,7 +13,7 @@ Base env (every tier)
 ---------------------
 * The three ``SAM3_*`` lines mirror web/start_all.sh (the 2026-06-11 known-good
   OOM-containment profile) so the pod runs exactly what :8004 runs locally.
-* ``TEAM_READER=jev`` mirrors start_all.sh too (hosted reader, no vLLM).
+* ``TEAM_READER=jev`` uses the local Gemma judge by default, with hosted Jev opt-in.
 * ``VLLM_PHASE_EXCLUSIVE=0``: there is no vLLM on the pod. With the knob on, every
   job probes :8006 and then ``asyncio.sleep(5)``s before tracking "to let CUDA
   reclaim the pool" (web/app.py, tracking setup) — 5 s of pure waste per job.
@@ -265,7 +265,8 @@ def profile_env(tier: Tier, rung: Rung | None = None, extra: dict | None = None,
                 *, use_local_judge: bool = True) -> dict:
     env = dict(BASE_ENV)
     if not use_local_judge:
-        for k in ("JEV_URL", "WINDOW_LABELS_LINEUP_MIN_P", "JUDGE_PHASE_EXCLUSIVE"):
+        env["JEV_URL"] = ""  # Explicitly select hosted Jev over the app's local default.
+        for k in ("WINDOW_LABELS_LINEUP_MIN_P", "JUDGE_PHASE_EXCLUSIVE"):
             env.pop(k, None)
     else:
         # >=40 GB cards (A40/L40S/A6000/A100/H100/H200) hold SAM3 + bf16 Gemma 4

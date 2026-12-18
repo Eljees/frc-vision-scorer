@@ -765,9 +765,8 @@ KNOBS = [
     # a closed-set choice over the full 6-team roster + none/other escapes.
     # No GPU: vLLM is never started for a clef job and there is no mid-job
     # fallback to the in-process model (quota/auth failure disables reads).
-    # "jev": TypeSafe Jev decision model (web/jev_reader.py) — same closed-set
-    # read with four escapes and "tentative" low-probability reads (see
-    # jev_tentative_min_p); same cloud-reader rules as clef.
+    # "jev" is the shared SystemOne client. The app points it at the local
+    # Gemma judge by default. An explicit JEV_URL="" selects hosted Jev.
     Knob("team_reader", "TEAM_READER", str, "jev",
          choices=("local", "deepseek", "vllm", "clef", "jev"), section="Identity & votes"),
     # Surface-aware vote gate: the bumper readers also report whether the

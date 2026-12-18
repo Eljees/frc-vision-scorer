@@ -490,6 +490,8 @@ class JevSession(ClefSession):
         is_local = self._custom_url.startswith(("http://127.0.0.1", "http://localhost"))
         spec = dict(JEV_MODELS[model_key])
         if is_local:
+            self.label = "Gemma 4 FRC Judge"
+            self.vendor = "Local FRC Judge"
             spec["usd_per_m_input"] = 0.0
         self.spec = spec
         self._account = ""

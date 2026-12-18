@@ -13,6 +13,31 @@ from web.frc_judge import server as judge_server
 from web.job_config import JobConfig
 
 
+def test_app_defaults_to_local_gemma_and_parseq(monkeypatch):
+    for key in ("JEV_URL", "JEV_TYPESAFE_API_TOKEN", "TEAM_READER",
+                "WINDOW_LABELS_READER", "WINDOW_LABELS_LINEUP_MIN_P"):
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+    judge_lifecycle.configure_app_reader()
+    session = jev_reader.JevSession()
+    assert session.available
+    assert session._url() == "http://127.0.0.1:8105/v1/systemone"
+    assert JobConfig().team_reader == "jev"
+    assert JobConfig().window_labels_reader == "student_only"
+    assert JobConfig().window_labels_lineup_min_p == 0.90
+
+
+def test_hosted_jev_is_explicit(monkeypatch):
+    monkeypatch.setenv("JEV_URL", "")
+    monkeypatch.delenv("JEV_TYPESAFE_API_TOKEN", raising=False)
+    judge_lifecycle.configure_app_reader()
+    assert not judge_lifecycle.is_local_jev_url()
+    assert not jev_reader.JevSession().available
+    session = jev_reader.JevSession(token="test")
+    assert session.available
+    assert session._url() == "https://api.typesafe.ai/v1/systemone"
+
+
 def test_local_jev_url_detection(monkeypatch):
     monkeypatch.delenv("JEV_URL", raising=False)
     assert not judge_lifecycle.is_local_jev_url()
@@ -168,6 +193,6 @@ def test_runpod_profiles_judge_tier_exclusivity():
     assert env_80["JUDGE_PHASE_EXCLUSIVE"] == "0"
 
     env_no_judge = profiles.profile_env(profiles.tier_for_vram(81559), use_local_judge=False)
-    assert "JEV_URL" not in env_no_judge
+    assert env_no_judge["JEV_URL"] == ""
     assert "WINDOW_LABELS_LINEUP_MIN_P" not in env_no_judge
     assert "JUDGE_PHASE_EXCLUSIVE" not in env_no_judge

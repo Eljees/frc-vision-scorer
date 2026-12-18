@@ -147,6 +147,11 @@ class TestVlmModelsDefaultReader:
         monkeypatch.setenv("TEAM_READER", "jev")
         assert client.get("/api/vlm_models").json()["default_reader"] == "jev"
 
+    @pytest.mark.parametrize("url,local", [("http://localhost:8105/v1/systemone", True), ("", False)])
+    def test_names_configured_judge(self, client, monkeypatch, url, local):
+        monkeypatch.setenv("JEV_URL", url)
+        assert client.get("/api/vlm_models").json()["local_judge"] is local
+
     def test_follows_env_switch_to_vllm(self, client, monkeypatch):
         monkeypatch.setenv("TEAM_READER", "vllm")
         assert client.get("/api/vlm_models").json()["default_reader"] == "vllm"

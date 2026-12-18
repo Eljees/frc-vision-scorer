@@ -77,8 +77,9 @@ rp up --no-judge --no-vllm               # no local FRC Judge (bumper reads use 
    and `up` refuses to run while a job is processing.
 4. **Install secrets**: asks for each var (`[local .env: ****abcd]`,
    Enter=keep, paste=replace, `-`=skip) and writes them over ssh to
-   `/workspace/frc/.env` (chmod 600). Required: `JEV_TYPESAFE_API_TOKEN`,
-   `HF_TOKEN`, `TBA_API_KEY`. Optional: `ANTHROPIC_API_KEY`, `DEEPSEEK_API`
+   `/workspace/frc/.env` (chmod 600). Required: `HF_TOKEN`, `TBA_API_KEY`.
+   Supply `JEV_TYPESAFE_API_TOKEN` for hosted Jev (`--no-judge`).
+   Optional: `ANTHROPIC_API_KEY`, `DEEPSEEK_API`
    (non-default reader paths only). Never sent: `RUNPOD_API`, `CLOUDFLARE_*`,
    `ROBOFLOW_API`, `MANTA_API` (only local scripts read it).
 5. **Bootstrap** (`bootstrap.sh`, idempotent): apt ffmpeg/tesseract/libGL, uv
@@ -142,7 +143,7 @@ After the climb, `tune` also measures the **experimental arms** in
 rows in the same table — currently `M` = `sam3_multiplex` (SAM 3.1 Object
 Multiplex; lost on the 24 GB 3090, re-measured on big cards), `P` =
 `sam3_parallel_views` (thread-parallel views, re-measured after the GIL fixes)
-and `Q` = the resident Qwen3.5-4B vLLM team reader instead of Jev
+and `Q` = the resident Qwen3.5-4B vLLM team reader instead of the local Gemma FRC Judge
 (`team_reader=vllm`, `vlm_model=qwen3.5-4b`). Bootstrap builds
 `/workspace/frc/.venv-vllm` (vLLM 0.25.1, ~9 GB) and prefetches every arm's
 reader weights via `setup_vllm.sh` — a soft step (`--no-vllm` skips; log in
@@ -702,7 +703,7 @@ Ada, in that default priority (`--gpu` to override, repeatable). Each pod runs
 one job at a time, and the t48 tier has room for it. Ask for vCPUs
 (`--min-vcpu`, default 8), because the job's CPU work is the bottleneck.
 Members skip the ~9 GB vLLM reader venv (`bootstrap.sh --no-vllm`), since
-the production reader is Jev. Pass `--with-vllm` if you need it. The default
+the default reader is the local Gemma FRC Judge. Pass `--with-vllm` if you need it. The default
 volume is 80 GB: about 15 GB of venv and caches plus about 116 MB of video
 per match.
 
@@ -1076,8 +1077,9 @@ and run `up` again.
   torch got installed. Check `rp ssh -- nvidia-smi` and the venv:
   `/workspace/frc/.venv/bin/python -c "import torch; print(torch.__version__, torch.version.cuda)"`.
 * **Event load fails**: `TBA_API_KEY` missing or wrong (`rp secrets`).
-* **Jobs run but no team labels**: `JEV_TYPESAFE_API_TOKEN` missing or wrong.
-  The server log shows Jev errors.
+* **Jobs run but no team labels**. Check the local Gemma FRC Judge log at
+  `/workspace/logs/frc-judge.log`. For hosted Jev (`--no-judge`), check
+  `JEV_TYPESAFE_API_TOKEN` and the server log.
 * **`up` keeps failing to find a GPU**: widen `--gpu` (repeatable), try
   `--cloud COMMUNITY`, or lower `--min-vcpu` / `--min-ram`. REST v2 answers
   400 both for "no capacity" and for a bad request: if every GPU type fails

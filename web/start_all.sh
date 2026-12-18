@@ -8,14 +8,14 @@
 #
 # TEAM_READER=jev routes bumper reads + window_labels lineup matching through
 # JEV_URL (default: local Gemma 4 E4B FRC Judge at http://127.0.0.1:8105/v1/systemone,
-# $0 API cost). Export JEV_URL="" before running this to use hosted TypeSafe Jev
+# $0 API cost). Set JEV_URL= in .env to use hosted TypeSafe Jev
 # instead (requires JEV_TYPESAFE_API_TOKEN in .env), or TEAM_READER=vllm for Qwen.
 
 cd "$(dirname "$0")/.."
 PROJECT_ROOT="$(pwd)"
 
 export TEAM_READER="${TEAM_READER:-jev}"
-export JEV_URL="${JEV_URL:-http://127.0.0.1:8105/v1/systemone}"
+# The app applies the default Gemma URL after reading .env.
 export WINDOW_LABELS_LINEUP_MIN_P="${WINDOW_LABELS_LINEUP_MIN_P:-0.90}"
 export JUDGE_PHASE_EXCLUSIVE="${JUDGE_PHASE_EXCLUSIVE:-1}"
 

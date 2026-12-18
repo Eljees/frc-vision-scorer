@@ -31,6 +31,14 @@ _PROJECT_ROOT = Path(__file__).parent.parent
 JUDGE_START_TIMEOUT = float(os.environ.get("FRC_JUDGE_START_TIMEOUT", "180"))
 JUDGE_STOP_TIMEOUT = float(os.environ.get("FRC_JUDGE_STOP_TIMEOUT", "30"))
 _POLL_SECONDS = 1.5
+DEFAULT_JUDGE_URL = "http://127.0.0.1:8105/v1/systemone"
+
+
+def configure_app_reader() -> None:
+    """Call after loading .env. An explicitly empty JEV_URL selects hosted Jev."""
+    os.environ.setdefault("JEV_URL", DEFAULT_JUDGE_URL)
+    if is_local_jev_url():
+        os.environ.setdefault("WINDOW_LABELS_LINEUP_MIN_P", "0.90")
 
 
 def local_jev_url(url: Optional[str] = None) -> str:
@@ -47,7 +55,7 @@ def is_local_jev_url(url: Optional[str] = None) -> bool:
 
 def health_url(url: Optional[str] = None) -> str:
     """Derive ``http://127.0.0.1:<port>/healthz`` from ``JEV_URL``."""
-    raw = local_jev_url(url) or "http://127.0.0.1:8105/v1/systemone"
+    raw = local_jev_url(url) or DEFAULT_JUDGE_URL
     p = urllib.parse.urlparse(raw)
     host = p.hostname or "127.0.0.1"
     port = p.port or 8105
@@ -55,7 +63,7 @@ def health_url(url: Optional[str] = None) -> str:
 
 
 def port_from_url(url: Optional[str] = None) -> int:
-    raw = local_jev_url(url) or "http://127.0.0.1:8105/v1/systemone"
+    raw = local_jev_url(url) or DEFAULT_JUDGE_URL
     return urllib.parse.urlparse(raw).port or 8105
 
 
