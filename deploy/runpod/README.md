@@ -580,16 +580,20 @@ root in the RunPod container, but `py-spy dump` once returned "Permission
 denied". If `pyspy_error` shows that, the GPU half of the profile is still
 recorded.
 
-### The ladder (cumulative; `profiles.py` has the full rationale)
+### The quality ladder
 
-| rung | change | why |
+Each step keeps the settings from the previous step. Run `rp tune --start R1`
+to measure the current baseline once. Starting at R0 measures it twice if
+both runs fit the budget. Use `--redo` to refresh cached results from older defaults.
+
+| Rung | Change | Purpose |
 |---|---|---|
-| R0 | repo defaults: 5 fps, corner stride 3, 200-frame SAM3 chunks | what :8004 runs on the 3090 (qm8 about 8 min there) |
-| R1 | corner_track_stride 2 | Oct 31 validated default. The Nov 6 "B3" stride 3 lost auto coverage on 4/4 held-out matches. |
-| R2 | sam3_track_fps 8 | Pre-B3 rate (held-out agg meanNN 0.47 vs 0.73 m). Also the rate selective_mask_prop was tuned at, since its frame-denominated knobs are not fps-rescaled. |
-| R3 | sam3_chunk_frames = tier cap | Fewer SAM3 chunk boundaries. Each boundary drops appearance memory and does not re-seed occluded objects. VRAM-bound; untested above 400. |
-| R4 | sam3_track_fps 10 | Denser evidence through crossings. No A/B evidence above 8 fps. |
-| R5 | corner_track_stride 1 | Last: the Oct 31 A/B found no identity gain over stride 2 at about 2x the corner cost. |
+| R0 | 10 fps, corner stride 2, 200-frame SAM 3 chunks | Match the local defaults. |
+| R1 | Same as R0 | Preserve the stride-2 baseline used by existing tuning commands. |
+| R2 | `sam3_track_fps=15` | Sample more frames in each view. |
+| R3 | `sam3_chunk_frames` at the GPU tier limit | Reduce chunk boundaries when GPU memory allows. |
+| R4 | `corner_track_stride=1` | Track every sampled corner frame. |
+| R5 | `sam3_track_fps=30` | Test the highest tracking rate in the ladder. |
 
 Not on the ladder: `sam3_export_scale` (the code says export resolution is not
 a lever because SAM resizes to a fixed square, and the Nov 11 coverage study
@@ -918,8 +922,8 @@ rp swarm sweep score --name qsl && rp swarm sweep report --name qsl
   `hand_gt`, `manta` (if `data/manta_cache/<event>_qual_<n>.json` exists), or
   `none`. Re-running keeps entries you edited by hand.
 * **configs**: `{"base": {...}, "baselines": ["Q0a","Q0b"], "configs": [{"id",
-  "knobs"}]}`. See `sweep_configs.example.json`: Q0a/Q0b/Q1-Q6, with base =
-  R1 (5 fps, corner stride 2, full match). Names and values are checked
+  "knobs"}]}`. See `sweep_configs.example.json`: Q0a/Q0b/Q1-Q6, with the historical
+  R1 baseline (5 fps, corner stride 2, full match). Names and values are checked
   against `web/job_config.py`'s Knob registry (typos get a did-you-mean).
   Run the CLI with the main venv for value checks; other interpreters check
   names only. A config with `team_reader: vllm` gets its vLLM reader

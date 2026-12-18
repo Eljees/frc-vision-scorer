@@ -11,8 +11,6 @@ can still try a rung per job via ``config_json`` without restarting.
 
 Base env (every tier)
 ---------------------
-* The three ``SAM3_*`` lines mirror web/start_all.sh (the 2026-06-11 known-good
-  OOM-containment profile) so the pod runs exactly what :8004 runs locally.
 * ``TEAM_READER=jev`` uses the local Gemma judge by default, with hosted Jev opt-in.
 * ``VLLM_PHASE_EXCLUSIVE=0``: there is no vLLM on the pod. With the knob on, every
   job probes :8006 and then ``asyncio.sleep(5)``s before tracking "to let CUDA
@@ -63,9 +61,9 @@ KNOB_ENV = {
     "sam3_chunk_frames": "SAM3_CHUNK_FRAMES",
 }
 
-# Current repo defaults for the ladder knobs (web/job_config.py, Nov 17 2026).
+# Keep the baseline in sync with web/job_config.py.
 REPO_DEFAULTS = {
-    "corner_track_stride": 3,
+    "corner_track_stride": 2,
     "sam3_track_fps": 10.0,
     "sam3_chunk_frames": 200,
 }
@@ -144,12 +142,8 @@ class Rung:
 # (delta, rationale) — chunk value is filled from the tier.
 _STEPS = (
     ("R1", {"corner_track_stride": 2},
-     "Undo the Nov 6 'B3' interim corner decimation. Stride 2 was the Oct 31 "
-     "validated default (qm8+qm11 full-match A/B: identical per-slot identity vs "
-     "stride 1, a corner frame every 0.27 s at 8 fps). Stride 3 'costs some auto "
-     "coverage' (job_config) and the Nov 6 held-out A/B lost auto coverage on "
-     "4/4 matches vs pre-B3. Cost: corner propagation +~50% (~+25-35% job wall "
-     "on the 3090)."),
+     "Repeat the baseline. Keep R1 for existing tune commands and results "
+     "now that the repo default is also stride 2."),
     ("R2", {"sam3_track_fps": 15.0},
      "15 fps. Since Nov 17 2026 the repo default is 10 fps and the frame "
      "knobs are fps-relative (frame_knobs_fps_relative: durations kept in "
@@ -175,7 +169,7 @@ _STEPS = (
 def ladder(tier: Tier) -> list[Rung]:
     """Cumulative rungs R0..R5 for ``tier``. R0 = repo defaults; R3+ jump harder."""
     rungs = [Rung("R0", dict(REPO_DEFAULTS), {},
-                  "Repo defaults (Nov 17 2026: 10 fps, corner stride 3, 200-frame "
+                  "Repo defaults (10 fps, corner stride 2, 200-frame "
                   "SAM3 chunks) — what :8004 runs on the 3090.")]
     cur = dict(REPO_DEFAULTS)
     for name, delta, why in _STEPS:

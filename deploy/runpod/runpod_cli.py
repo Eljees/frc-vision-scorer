@@ -121,7 +121,7 @@ SECRET_SPECS = (
                "only team_reader=deepseek (not default)"),
 )
 # Never shipped to the pod, whatever the caller passes.
-NEVER_SEND_EXACT = {"RUNPOD_API", "VASTAI_API", "ROBOFLOW_API", "MANTA_API"}
+NEVER_SEND_EXACT = {"RUNPOD_API", "VASTAI_API", "ROBOFLOW_API", "MANTA_API", "MATCH13_API_KEY"}
 NEVER_SEND_PREFIXES = ("CLOUDFLARE_", "RUNPOD_", "VASTAI_", "GDRIVE_", "ROBORECON_")
 
 
