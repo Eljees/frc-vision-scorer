@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from web.version import VERSION
 
@@ -23,6 +24,7 @@ from .config import (
     WEB_PORT,
 )
 from .installer import install_blocker
+from .reports import PROVIDERS, medians, report
 from .runtime import Runtime, listening
 
 
@@ -58,6 +60,7 @@ def parser():
         ("web", "Serve the launcher on localhost without opening a window"),
         ("install-desktop", "Create a desktop application shortcut for this checkout"),
         ("profiles", "List hardware profiles"),
+        ("update", "Check GitHub for a newer stable release"),
         ("config", "Show the resolved launch plan without secrets"),
         ("setup", "Save launch preferences and optionally enter credentials"),
         ("install", "Fetch missing LFS weights and install missing environments"),
@@ -66,6 +69,13 @@ def parser():
         ("start", "Start the server in the foreground, Ctrl+C stops it"),
     ):
         p = actions.add_parser(command, help=help_text)
+        if command == "update":
+            p.add_argument(
+                "--install",
+                action="store_true",
+                help="Download and install the latest stable release if newer",
+            )
+            continue
         if command == "web":
             p.add_argument(
                 "--port",
@@ -80,7 +90,7 @@ def parser():
         p.add_argument(
             "--runtime",
             choices=RUNTIMES,
-            help="Use local Python environments or Docker Compose on NVIDIA Linux",
+            help="Use local Python environments or Docker Compose on NVIDIA or AMD Linux",
         )
         p.add_argument("--mode", choices=MODES)
         p.add_argument("--reader", choices=["auto", "local", "hosted"])
@@ -132,7 +142,24 @@ def parser():
                 "--json", action="store_true", help="Print a machine-readable report"
             )
         if command == "benchmark":
+            p.add_argument(
+                "--export",
+                type=Path,
+                metavar="FILE",
+                help="Write a new shareable hardware report locally",
+            )
+            p.add_argument(
+                "--provider",
+                choices=PROVIDERS,
+                default="local",
+                help="Label the machine in the report",
+            )
             choice = p.add_mutually_exclusive_group()
+            choice.add_argument(
+                "--presets",
+                action="store_true",
+                help="Compare Speed, Balanced and Detail with SAM 3 on one view and one job. Requires model access.",
+            )
             choice.add_argument(
                 "--apply",
                 action="store_true",
@@ -165,6 +192,12 @@ def main(argv=None):
         print(shortcut())
         return 0
     runtime = Runtime()
+    if action == "update":
+        runtime.check_update()
+        if args.install and runtime.available:
+            runtime.update()
+        print(runtime.message)
+        return 0
     if action in ("web", "desktop"):
         from .server import serve
 
@@ -221,14 +254,31 @@ def main(argv=None):
         print(runtime.message)
     else:
         measurements = None
+        tracking = None
         error = ""
         try:
             if action == "doctor":
                 runtime.check(cfg, args.models)
             elif args.clear:
+                if args.export:
+                    raise ValueError("Cannot export a cleared benchmark.")
                 runtime.clear_benchmark()
             else:
-                measurements = runtime.benchmark(cfg, apply=args.apply)
+                if args.export and args.export.exists():
+                    raise ValueError(f"Report already exists: {args.export}")
+                if args.presets:
+                    cfg = {"runtime": cfg["runtime"], "workers": 1, "jobs": 1}
+                    tracking, measurements = runtime.preset_benchmark(cfg)
+                else:
+                    measurements = runtime.benchmark(cfg, apply=args.apply)
+                if args.export:
+                    record = report(
+                        runtime.plan(cfg), args.provider, measurements, tracking
+                    )
+                    with args.export.open("x") as output:
+                        print(
+                            json.dumps(record, indent=2, allow_nan=False), file=output
+                        )
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             error = str(exc)
         if args.json:
@@ -238,6 +288,7 @@ def main(argv=None):
                         "ok": not error,
                         "checks": runtime.report,
                         "benchmark": measurements,
+                        "tracking": tracking,
                         "message": error or runtime.message,
                     },
                     indent=2,
@@ -247,6 +298,11 @@ def main(argv=None):
             for row in runtime.report:
                 print(f"[{row['status']}] {row['name']} · {row['detail']}")
             if measurements:
+                if tracking:
+                    for mode, seconds in medians(tracking).items():
+                        print(
+                            f"{mode.title()} · {seconds:.2f} s median per 20 s synthetic clip"
+                        )
                 analysis = "on" if measurements["parallel_analysis"] else "off"
                 print(
                     f"Suggested · {measurements['frame_workers']} frame loader workers · parallel analysis {analysis}"

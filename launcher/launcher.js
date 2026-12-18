@@ -15,6 +15,7 @@ let data,
   sequence = 0,
   busy = false;
 let state = { running: false, ready: false, task: "" };
+let updateNotice = "";
 
 async function api(action, body = {}) {
   const response = await fetch("/" + action, {
@@ -55,6 +56,25 @@ function element(tag, text, className = "") {
 function controls() {
   const { running, ready, task, port } = state;
   const blocked = busy || Boolean(task);
+  $("updates").disabled = blocked || running || state.updated;
+  $("update").disabled = blocked || running || dirty();
+  $("update").title = dirty() ? "Save settings before updating" : "";
+  $("release").hidden = !state.available && !updateNotice;
+  $("notes").hidden = $("update").hidden = !state.available;
+  $("releaseText").textContent = updateNotice;
+  document.querySelector("section").inert = task === "update";
+  if (state.available) {
+    if (dirty()) $("releaseText").textContent = "Save changes before installing " + state.available;
+    else if (!updateNotice) $("releaseText").textContent = "Parallax " + state.available + " is available";
+    $("notes").href = "https://github.com/Paradox2102/frc-vision-scorer/releases/tag/v" + state.available;
+  }
+  if (state.updated) {
+    $("status").textContent = "Update installed";
+    $("message").textContent = state.message;
+    document.querySelectorAll("main button:not(#quit), input, select").forEach((el) => (el.disabled = true));
+    $("quit").disabled = false;
+    return;
+  }
   const issues = !plan || plan.issues.length || plan.missing.length;
   $("quit").disabled = blocked || running;
   $("save").disabled = blocked || !plan || !dirty();
@@ -76,6 +96,8 @@ function controls() {
     repair: "Repairing dependencies…",
     rescan: "Scanning hardware…",
     benchmark: "Running benchmark…",
+    updates: "Checking GitHub…",
+    update: "Downloading and installing…",
   };
   $("status").textContent =
     tasks[task] ||
@@ -88,7 +110,7 @@ function controls() {
         : dirty()
           ? "Unsaved changes"
           : "Ready to launch");
-  $("task").textContent = state.message || "";
+  $("task").textContent = state.message === updateNotice ? "" : state.message || "";
 }
 
 function renderSetup() {
@@ -151,9 +173,11 @@ function render() {
   $("profileInfo").textContent = "Recommended · " + data.profiles[plan.recommended];
   $("runtimeText").textContent =
     runtime === "docker"
-      ? "Use Docker Compose with NVIDIA GPU access on Linux."
+      ? backend === "ROCm"
+        ? "Use Docker Compose with AMD ROCm on Linux. The local Gemma judge requires NVIDIA."
+        : "Use Docker Compose with NVIDIA GPU access on Linux."
       : "Use Python environments in this checkout.";
-  $("install").textContent = runtime === "docker" ? "Build image" : "Install";
+  $("install").textContent = runtime === "docker" ? (plan.installation.pull ? "Pull image" : "Build image") : "Install";
   if (data.browser) {
     const port = plan.settings.port;
     $("tunnel").hidden = false;
@@ -177,6 +201,13 @@ function render() {
     balanced: "Use the standard tracking rate for most matches.",
     detail: "Sample more frames. Processing takes longer and accuracy gains vary.",
   }[mode];
+  const examples = data.references.filter((r) => r.profile === plan.profile && r.runtime === runtime);
+  const example = examples.find((r) => r.gpu === h.gpu) || examples[0];
+  $("timing").hidden = !example;
+  if (example) {
+    $("timing").textContent =
+      example.gpu + " · " + example.seconds[mode].toFixed(1) + " s median to track a 20 s synthetic clip on one camera.";
+  }
   $("reader").options[1].disabled = backend !== "CUDA";
   $("readerText").textContent =
     reader === "local"
@@ -245,7 +276,13 @@ async function update() {
   controls();
 }
 
-async function finished() {
+async function finished(action) {
+  if (action === "updates" || action === "update") {
+    updateNotice = state.updated ? "" : state.message;
+    controls();
+    return;
+  }
+  if (state.updated) return;
   await preview();
   $("results").open = Boolean(state.report.length);
   if (state.report.length || state.message) $("report").scrollIntoView({ block: "nearest" });
@@ -257,6 +294,15 @@ async function run(action) {
   controls();
   try {
     if (
+      action === "update" &&
+      !(await confirmAction(
+        "Install Parallax " + state.available + "?",
+        "This updates the entire checkout and downloads changed model files. Stop any other scorers using this folder. After installation, reopen the launcher and check dependencies.",
+        "Download & install",
+      ))
+    )
+      return;
+    if (
       action === "stop" &&
       !(await confirmAction("Stop Parallax?", "All active matches will be interrupted.", "Stop"))
     )
@@ -264,11 +310,11 @@ async function run(action) {
     if (
       action === "install" &&
       !(await confirmAction(
-        plan.runtime === "docker" ? "Build Docker image?" : "Install missing components?",
+        plan.runtime === "docker" ? "Install Docker image?" : "Install missing components?",
         plan.runtime === "docker"
-          ? "Build the NVIDIA image and download missing Git LFS models. This can use tens of GB. The container will have access to this checkout, including .env."
+          ? "Install the " + plan.backend + " image and download missing Git LFS models. This can use tens of GB. The container will have access to this checkout, including .env."
           : "Download missing Git LFS models and create missing Python environments. This can use tens of GB. Existing environments are kept.",
-        plan.runtime === "docker" ? "Build image" : "Install",
+        $("install").textContent,
       ))
     )
       return;
@@ -301,6 +347,8 @@ async function run(action) {
       return;
     const cfg = settings();
     const body = { settings: cfg };
+    if (action === "updates" || action === "update") updateNotice = "";
+    if (action === "update") body.version = state.available;
     if (action === "save")
       body.keys = Object.fromEntries(credentials.filter((el) => el.value).map((el) => [el.id, el.value]));
     const result = await api(action, body);
@@ -319,8 +367,8 @@ async function run(action) {
       $("message").textContent = action === "start" ? "Keep the launcher open while scouting." : "";
     }
     await update();
-    if (!state.task && ["install", "repair", "rescan", "doctor", "models", "benchmark"].includes(action))
-      await finished();
+    if (!state.task && ["install", "repair", "rescan", "doctor", "models", "benchmark", "updates", "update"].includes(action))
+      await finished(action);
   } catch (e) {
     $("message").textContent = e.message;
   } finally {
@@ -376,6 +424,8 @@ async function init() {
   };
   $("launch").onclick = () => run(state.running ? "stop" : "start");
   for (const [id, action] of Object.entries({
+    updates: "updates",
+    update: "update",
     check: "doctor",
     install: "install",
     models: "models",
@@ -394,7 +444,7 @@ async function init() {
     try {
       const last = state.task;
       if (!busy) await update();
-      if (last && !state.task) await finished();
+      if (last && !state.task) await finished(last);
       setTimeout(poll, 1100);
     } catch {
       $("status").textContent = "Launcher disconnected";

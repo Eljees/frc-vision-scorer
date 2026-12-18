@@ -71,7 +71,8 @@ def installation(root, plan):
     if weights:
         tools.append("git-lfs")
     if docker:
-        sources = ["compose.yaml", "deploy/docker/Dockerfile"]
+        recipe = "Dockerfile.rocm" if backend == "ROCm" else "Dockerfile"
+        sources = ["compose.yaml", "deploy/docker/gpu.yaml", "deploy/docker/" + recipe]
     if not docker and backend != "CPU":
         for python in [APP] + ([JUDGE] if local else []):
             environments[str(python.parents[1])] = environment_status(
@@ -79,7 +80,7 @@ def installation(root, plan):
             )
             sources.extend(map(str, requirements(python, backend)))
     return {
-        "source": "NVIDIA Compose image"
+        "source": f"{backend} Compose image"
         if docker
         else "Python 3.12 · " + wheel_source(backend, arch)
         if environments
@@ -100,7 +101,7 @@ def install_blocker(plan, repair=False):
         if repair:
             return "Use Install to rebuild the Docker image."
         if not tools["docker"]:
-            return "Install Docker with Compose and NVIDIA GPU support."
+            return "Install Docker with Compose and GPU support."
     elif not tools["uv"]:
         return "Install uv first. See the native setup guide."
     if not tools.get("git-lfs", True):

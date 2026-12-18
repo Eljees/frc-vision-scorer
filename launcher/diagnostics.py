@@ -4,6 +4,7 @@ import argparse
 import gc
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,10 @@ import traceback
 from pathlib import Path
 
 PREFIX = "PARALLAX_RESULT "
+
+
+class UnsupportedRocmTarget(RuntimeError):
+    """A build mismatch detected before running any GPU kernels."""
 
 
 def emit(**fields):
@@ -24,7 +29,9 @@ def check(name, fn, advice):
     except Exception as exc:  # noqa: BLE001 - isolate third-party model errors
         # Keep raw tracebacks, local paths and download URLs out of reports.
         traceback.print_exc()
-        if "libcuda.so" in str(exc):
+        if isinstance(exc, UnsupportedRocmTarget):
+            advice = str(exc)
+        elif "libcuda.so" in str(exc):
             advice = "The runtime cannot find the CUDA driver library. Check GPU access and library paths."
         elif "out of memory" in str(exc).lower():
             advice = "Free GPU memory and retry with other GPU workloads stopped."
@@ -52,7 +59,7 @@ def packages(backend, docker):
                 )
     changes = []
     for name, pin in expected.items():
-        if docker and name in ("torch", "torchvision"):
+        if docker and backend == "CUDA" and name in ("torch", "torchvision"):
             continue  # The image uses NVIDIA's preinstalled pair.
         try:
             installed = version(name)
@@ -87,6 +94,23 @@ def imports():
     return f"Python {sys.version.split()[0]}, torch {torch.__version__}, OpenCV {cv2.__version__}"
 
 
+def check_rocm_target(cuda):
+    # A visible /dev/kfd doesn't imply that this wheel includes the GPU's ISA.
+    # A missing code object can abort the interpreter on the first allocation.
+    arch = getattr(cuda.get_device_properties(0), "gcnArchName", "").split(":")[0]
+    targets = {name.split(":")[0] for name in cuda.get_arch_list()}
+    if (
+        re.fullmatch(r"gfx[0-9a-f]+", arch)
+        and targets
+        and all(re.fullmatch(r"gfx[0-9a-f]+", target) for target in targets)
+        and arch not in targets
+    ):
+        raise UnsupportedRocmTarget(
+            f"PyTorch has no ROCm kernels for {arch}. Select a supported GPU "
+            "with ROCR_VISIBLE_DEVICES or install a compatible PyTorch build."
+        )
+
+
 def accelerator(expected):
     import torch
     import torchvision
@@ -101,6 +125,8 @@ def accelerator(expected):
     }[device]
     if actual != expected:
         raise RuntimeError(f"Expected {expected}, torch selected {actual}")
+    if actual == "ROCm":
+        check_rocm_target(torch.cuda)
     if (torch.ones(8, device=device) * 2).sum().item() != 16:
         raise RuntimeError("GPU arithmetic failed")
     # Apple uses the CPU torchvision fallback for kernels without a Metal build.

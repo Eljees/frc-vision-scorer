@@ -1257,6 +1257,10 @@ class Sam3FieldTracker(MaskFieldTracker):
                                "turn the knob off to run base SAM 3 on an Apple GPU")
 
         if predictor is None:
+            if device == "cuda":
+                from web.field import sam3_rocm
+
+                sam3_rocm.install()
             if not checkpoint:
                 from web.field.sam3_checkpoint import resolve_sam3_checkpoint
                 checkpoint = resolve_sam3_checkpoint(multiplex=multiplex)

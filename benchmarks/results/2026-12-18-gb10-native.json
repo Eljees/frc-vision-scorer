@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "vast",
+  "hardware": {
+    "system": "Linux",
+    "arch": "aarch64",
+    "gpu": "NVIDIA GB10",
+    "driver": "580.178.04",
+    "cpu": "",
+    "cpus": 20,
+    "ram": 117,
+    "vram": 0,
+    "colab": false
+  },
+  "runtime": "native",
+  "profile": "nvidia-spark",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 16,
+    "parallel_analysis": false,
+    "detector_ms": 5.989,
+    "load_ms": {
+      "1": 151.286,
+      "2": 83.579,
+      "4": 45.516,
+      "8": 30.791,
+      "16": 27.132
+    },
+    "hud_ms": {
+      "serial": 10.947,
+      "parallel": 12.021
+    },
+    "cpus": 20
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 37.6,
+          "peak_mib": 5294
+        },
+        {
+          "seconds": 37.64,
+          "peak_mib": 5294
+        },
+        {
+          "seconds": 37.695,
+          "peak_mib": 5294
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 75.38,
+          "peak_mib": 6024
+        },
+        {
+          "seconds": 75.373,
+          "peak_mib": 6024
+        },
+        {
+          "seconds": 75.391,
+          "peak_mib": 6024
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 113.005,
+          "peak_mib": 6024
+        },
+        {
+          "seconds": 113.09,
+          "peak_mib": 6024
+        },
+        {
+          "seconds": 113.136,
+          "peak_mib": 6024
+        }
+      ]
+    },
+    "loaders": 16,
+    "torch": "2.10.0+cu130"
+  }
+}

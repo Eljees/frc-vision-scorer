@@ -15,6 +15,7 @@ from pathlib import Path
 from web.version import VERSION
 
 from .config import DEFAULTS, MAX_JOBS, PROFILES, WEB_PORT, detect, settings
+from .reports import references
 from .runtime import listening
 
 
@@ -45,6 +46,8 @@ class LauncherServer(ThreadingHTTPServer):
                     "running": running,
                     "port": r.port if running else None,
                     "ready": self.ready,
+                    "available": r.available,
+                    "updated": r.updated,
                 }
             if action == "load":
                 return {
@@ -54,8 +57,15 @@ class LauncherServer(ThreadingHTTPServer):
                     "max_jobs": MAX_JOBS,
                     "settings": r.store.load(),
                     "profiles": {k: v.label for k, v in PROFILES.items()},
+                    "references": references(r.store.root),
                 }
-            cfg = settings({} if action in ("stop", "quit") else data.get("settings"))
+            if r.updated and action != "quit":
+                raise ValueError("Reopen the launcher to use the new release.")
+            cfg = settings(
+                {}
+                if action in ("stop", "quit", "updates", "update")
+                else data.get("settings")
+            )
             if (
                 action in ("preview", "save", "start")
                 and cfg["port"] == self.server_port
@@ -81,6 +91,8 @@ class LauncherServer(ThreadingHTTPServer):
                 return {}
             if r.running() and action != "stop":
                 raise ValueError("Stop the server first.")
+            if action == "update" and data.get("version") != r.available:
+                raise ValueError("Check for updates again before installing.")
             if action in ("apply", "clear"):
                 if action == "apply":
                     r.use_benchmark(cfg)
@@ -93,6 +105,8 @@ class LauncherServer(ThreadingHTTPServer):
                 r.message = "Hardware refreshed."
 
             tasks = {
+                "updates": r.check_update,
+                "update": r.update,
                 "stop": r.stop,
                 "rescan": rescan,
                 "install": lambda: r.install(cfg),

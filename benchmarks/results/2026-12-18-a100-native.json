@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "runpod",
+  "hardware": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "gpu": "NVIDIA A100-SXM4-80GB",
+    "driver": "595.112.07",
+    "cpu": "Intel(R) Xeon(R) Platinum 8470",
+    "cpus": 21,
+    "ram": 109,
+    "vram": 81920,
+    "colab": false
+  },
+  "runtime": "native",
+  "profile": "nvidia-80gb",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 16,
+    "parallel_analysis": true,
+    "detector_ms": 6.5,
+    "load_ms": {
+      "1": 183.525,
+      "2": 157.269,
+      "4": 116.064,
+      "8": 111.042,
+      "16": 28.607
+    },
+    "hud_ms": {
+      "serial": 33.407,
+      "parallel": 31.323
+    },
+    "cpus": 21
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 10.495,
+          "peak_mib": 5289
+        },
+        {
+          "seconds": 10.31,
+          "peak_mib": 5289
+        },
+        {
+          "seconds": 10.409,
+          "peak_mib": 5289
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 20.821,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 20.735,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 20.496,
+          "peak_mib": 6020
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 31.665,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 30.649,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 30.67,
+          "peak_mib": 6020
+        }
+      ]
+    },
+    "loaders": 16,
+    "torch": "2.10.0+cu128"
+  }
+}

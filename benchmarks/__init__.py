@@ -1,0 +1,1 @@
+"""Reviewed Parallax hardware reports."""

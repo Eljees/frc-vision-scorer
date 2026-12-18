@@ -11,8 +11,18 @@
     <main>
       <header>
         <div class="brand"><img src="/logo.svg" alt="Parallax" /> Launcher</div>
-        <div><small id="version"></small><button id="quit" class="quiet" hidden>Quit launcher</button></div>
+        <div class="support">
+          <small id="version"></small>
+          <button id="updates" class="quiet" disabled>Check for updates</button>
+          <a href="https://github.com/Paradox2102/frc-vision-scorer/issues/new/choose" target="_blank" rel="noopener noreferrer">Report an issue</a>
+          <button id="quit" class="quiet" hidden>Quit launcher</button>
+        </div>
       </header>
+      <div id="release" hidden>
+        <span id="releaseText" role="status"></span>
+        <a id="notes" target="_blank" rel="noopener noreferrer">Release notes</a>
+        <button id="update">Download &amp; install</button>
+      </div>
       <section>
         <aside>
           <img id="field" src="/field.jpg" alt="Robots tracked at San Diego Qualification 14" />
@@ -59,6 +69,8 @@
               <button data-mode="detail">Detail</button>
             </div>
             <p id="modeText"></p>
+            <p id="timing" hidden></p>
+            <a id="database" href="https://github.com/Paradox2102/frc-vision-scorer/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener noreferrer">Compare hardware benchmarks</a>
           </fieldset>
           <label for="reader">Team identification</label>
           <select id="reader">

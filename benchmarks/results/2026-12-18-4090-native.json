@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "vast",
+  "hardware": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "driver": "620.70.10",
+    "cpu": "Intel(R) Core(TM) i7-7820X CPU @ 3.60GHz",
+    "cpus": 8,
+    "ram": 42,
+    "vram": 24564,
+    "colab": false
+  },
+  "runtime": "native",
+  "profile": "nvidia-24gb",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 8,
+    "parallel_analysis": false,
+    "detector_ms": 7.541,
+    "load_ms": {
+      "1": 184.672,
+      "2": 106.855,
+      "4": 77.014,
+      "8": 57.208
+    },
+    "hud_ms": {
+      "serial": 37.816,
+      "parallel": 36.195
+    },
+    "cpus": 8
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 12.242,
+          "peak_mib": 5288
+        },
+        {
+          "seconds": 11.806,
+          "peak_mib": 5288
+        },
+        {
+          "seconds": 11.87,
+          "peak_mib": 5288
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 23.942,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 23.679,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 23.8,
+          "peak_mib": 6018
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 35.769,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 35.998,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 35.902,
+          "peak_mib": 6018
+        }
+      ]
+    },
+    "loaders": 8,
+    "torch": "2.10.0+cu128"
+  }
+}

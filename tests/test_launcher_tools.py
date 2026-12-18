@@ -211,6 +211,29 @@ def test_diagnostic_exceptions_stay_local(capsys):
     assert "signed-url" not in out.out and "signed-url" in out.err
 
 
+def test_rocm_target_checked_before_allocating(monkeypatch, capsys):
+    import sys
+    from types import SimpleNamespace
+
+    props = SimpleNamespace(gcnArchName="gfx1036")
+    cuda = SimpleNamespace(
+        is_available=lambda: True,
+        get_device_properties=lambda i: props,
+        get_arch_list=lambda: ["gfx1030", "gfx950"],
+    )
+    torch = SimpleNamespace(version=SimpleNamespace(hip="7.1"), cuda=cuda)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "torchvision", SimpleNamespace())
+    assert not diagnostics.check(
+        "ROCm", lambda: diagnostics.accelerator("ROCm"), "Retry"
+    )
+    assert "no ROCm kernels for gfx1036" in capsys.readouterr().out
+    props.gcnArchName = "gfx950:sramecc+:xnack-"
+    diagnostics.check_rocm_target(cuda)
+    cuda.get_arch_list = list
+    diagnostics.check_rocm_target(cuda)
+
+
 @pytest.fixture
 def benchmark_ready(runtime):
     python = runtime.store.root / installer.APP
@@ -290,3 +313,162 @@ def test_bad_tuning_never_enters_child_environment(runtime, monkeypatch):
         assert "SAM3_FRAME_LOAD_WORKERS" not in runtime.plan({})["env"]
     path.write_text("{")
     assert not runtime.plan({})["tuning"]["active"]
+
+
+@pytest.mark.usefixtures("benchmark_ready")
+def test_preset_export_uses_fixed_workload_and_no_credentials(
+    runtime, monkeypatch, capsys
+):
+    from launcher.reports import medians, records, references
+
+    runtime.store.save({"mode": "detail", "chunk": 333}, {"HF_TOKEN": "private-token"})
+    monkeypatch.setattr(cli, "Runtime", lambda: runtime)
+    samples = {
+        "loaders": 12,
+        "torch": "2.10.0+cu128",
+        "samples": {
+            name: [{"seconds": float(i * fps), "peak_mib": 5400} for i in (1, 3, 2)]
+            for name, fps in config.MODES.items()
+        },
+    }
+    calls = []
+
+    def probe(plan, args):
+        assert plan["settings"]["chunk"] == 200
+        assert (
+            plan["env"]["SAM3_PARALLEL_MAX"]
+            == plan["env"]["MAX_CONCURRENT_JOBS"]
+            == "1"
+        )
+        calls.append(args[0])
+        return samples if args[0] == "launcher.presets" else SAMPLE
+
+    monkeypatch.setattr(runtime, "_probe", probe)
+    folder = runtime.store.root / "benchmarks/results"
+    folder.mkdir(parents=True)
+    out = folder / "test.json"
+    args = [
+        "benchmark",
+        "--presets",
+        "--provider",
+        "vast",
+        "--json",
+        "--export",
+        str(out),
+    ]
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["tracking"] == samples
+    assert calls == ["launcher.presets", "launcher.benchmark"]
+    assert not runtime.store.tuning.exists()
+    assert runtime.store.load()["chunk"] == 333
+    assert "private-token" not in out.read_text()
+    [(filename, row)] = records(runtime.store.root)
+    assert filename == "test.json" and row["provider"] == "vast"
+    assert medians(row["tracking"]) == {"speed": 10, "balanced": 20, "detail": 30}
+    assert references(runtime.store.root)[0]["seconds"] == medians(row["tracking"])
+    assert cli.main(args) == 1  # no clobber
+    assert calls == ["launcher.presets", "launcher.benchmark"]
+    (folder / "copy.json").write_text(out.read_text())
+    with pytest.raises(ValueError, match="duplicate"):
+        list(records(runtime.store.root))
+    assert references(runtime.store.root) == []
+
+
+@pytest.mark.parametrize(
+    "invalid", ["nan", "negative", "secret", "html", "profile", "sample", "workers"]
+)
+def test_benchmark_reports_fail_closed(runtime, invalid):
+    from launcher.reports import report, validate
+
+    row = report(runtime.plan({}), "local", SAMPLE.copy())
+    if invalid == "nan":
+        row["micro"]["detector_ms"] = float("nan")
+    elif invalid == "negative":
+        row["micro"]["load_ms"] = {"1": -1}
+    elif invalid == "workers":
+        row["micro"]["frame_workers"] = 1
+    elif invalid == "secret":
+        row["hardware"]["HF_TOKEN"] = "private"
+    elif invalid == "html":
+        row["hardware"]["gpu"] = "<img src=x>"
+    elif invalid == "profile":
+        row["profile"] = "nvidia-80gb"
+    else:
+        row["tracking"] = {"samples": {}, "torch": "2.10", "loaders": 4}
+    with pytest.raises(ValueError):
+        validate(row)
+
+
+def test_pinned_image_pulls_instead_of_building(runtime, monkeypatch):
+    calls = []
+    monkeypatch.setenv(
+        "PARALLAX_IMAGE", "ghcr.io/paradox2102/frc-vision-scorer:2026.1.0.0"
+    )
+    monkeypatch.setenv("PARALLAX_HOME", str(runtime.store.root / "cache"))
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    runtime.install({"runtime": "docker"})
+    assert calls == [[*installer.COMPOSE, "pull", "parallax"]]
+    assert (runtime.store.root / "cache").is_dir()
+
+
+def test_preset_protocol_matches_published_reports():
+    from launcher import presets
+
+    # Changing the workload requires a new report schema and comparison table.
+    assert list(config.MODES.items()) == [
+        ("speed", 5),
+        ("balanced", 10),
+        ("detail", 15),
+    ]
+    assert (presets.SECONDS, presets.REPEATS, presets.CHUNK) == (20, 3, 200)
+
+
+def test_concurrency_table_rejects_incomplete_or_degraded_results(tmp_path):
+    import csv
+
+    from benchmarks.concurrency import render
+
+    csv_path = tmp_path / "replays.csv"
+    original = config.ROOT / "benchmarks" / "concurrency.csv"
+    with original.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows
+    pristine = rows[0].copy()
+    for field, value in (
+        ("frames", "0"),
+        ("errors", "1"),
+        ("retries", "1"),
+        ("views", "4"),
+    ):
+        rows[0] = pristine | {field: value}
+        with csv_path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(pristine))
+            writer.writeheader()
+            writer.writerows(rows)
+        with pytest.raises(ValueError, match="Incomplete replay"):
+            render(csv_path)
+
+
+def test_concurrency_uses_equal_weight_per_clip():
+    from benchmarks.concurrency import paired
+
+    def sample(clip, seconds, **overrides):
+        return {
+            "jobs": "1",
+            "requested": "1",
+            "clip": clip,
+            "parallel": "1",
+            "analysis_s": str(seconds),
+        } | overrides
+
+    # A repeated clip or a reduced camera count must not dominate the controls.
+    rows = [sample("A", 9), sample("A", 11), sample("B", 20)]
+    rows.extend([sample("A", 50, requested="2"), sample("B", 80, jobs="2")])
+    assert paired(rows, "1", "analysis_s") == 30
+    with pytest.raises(ValueError, match="Missing paired"):
+        paired(rows, "0", "analysis_s")

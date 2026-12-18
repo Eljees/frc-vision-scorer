@@ -1,0 +1,73 @@
+# Selected by compose.yaml. Never request the NVIDIA runtime and manual
+# passthrough together. Missing bind sources should fail without creating dirs.
+x-nvidia: &nvidia
+  image: "${PARALLAX_IMAGE:-parallax-runtime:local}"
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  environment:
+    # An explicitly empty value selects the hosted reader.
+    JEV_URL: "${JEV_URL-http://127.0.0.1:8105/v1/systemone}"
+
+x-rocm: &rocm
+  image: "${PARALLAX_ROCM_IMAGE:-parallax-rocm:local}"
+  command: ["python", "-m", "deploy.docker.check", "--serve-rocm"]
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile.rocm
+  devices:
+    - /dev/kfd
+    - /dev/dri
+  environment:
+    # Hosted Jev requires explicit opt-in, as on native ROCm.
+    JEV_URL: "${JEV_URL-http://127.0.0.1:8105/v1/systemone}"
+    ANNOUNCER: "0"
+    PYTORCH_MIOPEN_SUGGEST_NHWC: "0"
+    ROCM_TRITON_SDPA: "${ROCM_TRITON_SDPA:-}"
+    # A machine can also have an unsupported integrated GPU. Leave these
+    # unset unless the host explicitly selects a device.
+    ROCR_VISIBLE_DEVICES:
+    HIP_VISIBLE_DEVICES:
+
+services:
+  rocm:
+    <<: *rocm
+    group_add:
+      - "${PARALLAX_RENDER_GID:-109}"
+  # Compose rejects duplicate groups, so only add KFD when the GIDs differ.
+  rocm-kfd:
+    <<: *rocm
+    group_add:
+      - "${PARALLAX_RENDER_GID:-109}"
+      - "${PARALLAX_KFD_GID:-44}"
+  toolkit:
+    <<: *nvidia
+    gpus: all
+  host:
+    <<: *nvidia
+    devices:
+      - /dev/nvidia0
+      - /dev/nvidiactl
+      - /dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools
+    volumes:
+      - type: bind
+        source: /usr/bin/nvidia-smi
+        target: /usr/bin/nvidia-smi
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /usr/lib/x86_64-linux-gnu/libcuda.so.1
+        target: /usr/local/nvidia/lib64/libcuda.so.1
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1
+        target: /usr/local/nvidia/lib64/libnvidia-ml.so.1
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1
+        target: /usr/local/nvidia/lib64/libnvidia-ptxjitcompiler.so.1
+        read_only: true
+        bind: {create_host_path: false}

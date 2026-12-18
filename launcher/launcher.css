@@ -50,6 +50,39 @@ header img {
 header small {
   color: #abbad7;
 }
+.support,
+#release:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  font-size: 13px;
+}
+.support {
+  justify-content: flex-end;
+}
+.support .quiet {
+  font-size: inherit;
+  margin: 0;
+  padding: 4px 0;
+}
+#release {
+  flex: none;
+  padding: 10px 24px;
+  background: #20314b;
+  border-bottom: 1px solid #3c4b69;
+}
+#releaseText {
+  margin-right: auto;
+}
+@media (max-width: 660px) {
+  header {
+    flex-wrap: wrap;
+  }
+  .support {
+    justify-content: start;
+  }
+}
 section {
   display: grid;
   grid-template-columns: 38% minmax(0, 1fr);
@@ -542,6 +575,11 @@ input::placeholder {
 #keys a {
   font-size: 12px;
   margin-left: 6px;
+}
+#database {
+  display: inline-block;
+  font-size: 13px;
+  margin-top: 6px;
 }
 fieldset {
   margin: 17px 0;

@@ -7,3 +7,4 @@ runpod/*
 !docker/
 docker/*
 !docker/Dockerfile
+!docker/Dockerfile.rocm

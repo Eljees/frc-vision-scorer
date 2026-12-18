@@ -73,6 +73,9 @@ from fastapi import (FastAPI, File, Form, HTTPException, Request, UploadFile,
                      WebSocket, WebSocketDisconnect)
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+# Initialize torchvision.ops before the tracker and frame exporter can race
+# their first imports on separate threads. A partial import breaks SAM 3.
+import torchvision  # noqa: F401
 from ultralytics import YOLO
 import supervision as sv
 

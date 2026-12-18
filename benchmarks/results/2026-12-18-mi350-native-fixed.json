@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "runpod",
+  "hardware": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "gpu": "AMD Instinct MI350 OAM",
+    "driver": "7.1.3.31500000",
+    "cpu": "AMD EPYC 9755 128-Core Processor",
+    "cpus": 28,
+    "ram": 264,
+    "vram": 294896,
+    "colab": false
+  },
+  "runtime": "native",
+  "profile": "amd-rocm",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 16,
+    "parallel_analysis": false,
+    "detector_ms": 4.948,
+    "load_ms": {
+      "1": 106.075,
+      "2": 111.566,
+      "4": 321.659,
+      "8": 384.519,
+      "16": 16.701
+    },
+    "hud_ms": {
+      "serial": 16.481,
+      "parallel": 16.07
+    },
+    "cpus": 28
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 10.726,
+          "peak_mib": 5436
+        },
+        {
+          "seconds": 11.144,
+          "peak_mib": 5436
+        },
+        {
+          "seconds": 10.875,
+          "peak_mib": 5436
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 21.581,
+          "peak_mib": 6166
+        },
+        {
+          "seconds": 21.6,
+          "peak_mib": 6166
+        },
+        {
+          "seconds": 21.641,
+          "peak_mib": 6166
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 32.362,
+          "peak_mib": 6166
+        },
+        {
+          "seconds": 32.356,
+          "peak_mib": 6166
+        },
+        {
+          "seconds": 32.433,
+          "peak_mib": 6166
+        }
+      ]
+    },
+    "loaders": 16,
+    "torch": "2.10.0+rocm7.1"
+  }
+}

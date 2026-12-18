@@ -1,7 +1,6 @@
 """web/rocm_attention.py: dispatch rules everywhere, kernel accuracy on an AMD GPU."""
 import pytest
 import torch
-import torch.nn.functional as F
 
 from web import rocm_attention as ra
 
@@ -42,13 +41,13 @@ def test_unsupported_shapes_fall_through():
     assert not ra._eligible(q, k, v, None, 0.0, False, {})
 
 
-amd_gfx11 = pytest.mark.skipif(
+amd_triton_gpu = pytest.mark.skipif(
     not (getattr(torch.version, "hip", None) and torch.cuda.is_available()
-         and torch.cuda.get_device_properties(0).gcnArchName.startswith("gfx11")),
-    reason="needs a ROCm build on an RDNA3 (gfx11) GPU")
+         and torch.cuda.get_device_properties(0).gcnArchName.startswith(("gfx11", "gfx950"))),
+    reason="needs a ROCm build on gfx11 or gfx950")
 
 
-@amd_gfx11
+@amd_triton_gpu
 @pytest.mark.parametrize("shape_q,lk", [
     ((1, 1, 5184, 256), 9000),      # SAM 3 memory attention (single head, d 256)
     ((9, 16, 576, 64), 576),        # ViT windowed attention
@@ -64,7 +63,7 @@ def test_matches_sdpa_on_gpu(shape_q, lk, dtype):
     assert (out.float() - ref.float()).abs().max().item() < 1e-2
 
 
-@amd_gfx11
+@amd_triton_gpu
 def test_non_contiguous_inputs_on_gpu():
     q = torch.randn(1, 600, 1, 256, dtype=torch.bfloat16, device="cuda").transpose(1, 2)
     k = torch.randn(1, 900, 1, 256, dtype=torch.bfloat16, device="cuda").transpose(1, 2)
@@ -73,7 +72,7 @@ def test_non_contiguous_inputs_on_gpu():
     assert err < 1e-2
 
 
-@amd_gfx11
+@amd_triton_gpu
 def test_value_width_differs_from_key_width():
     q, k, _ = _qkv((1, 1, 5184, 256), 9000, torch.bfloat16, "cuda")
     v = torch.randn(1, 1, 9000, 64, dtype=torch.bfloat16, device="cuda")
@@ -82,7 +81,7 @@ def test_value_width_differs_from_key_width():
     assert err < 1e-2
 
 
-@amd_gfx11
+@amd_triton_gpu
 def test_sam3_deferred_value_matches_stock():
     transformer = pytest.importorskip("sam3.sam.transformer")
     torch.manual_seed(0)
@@ -101,3 +100,43 @@ def test_sam3_deferred_value_matches_stock():
     ref = run(stock)
     out = run(ra._sam3_deferred_value_forward(stock))
     assert ((out - ref).norm() / ref.norm()).item() < 1e-2
+
+
+@pytest.mark.skipif(
+    not (getattr(torch.version, "hip", None) and torch.cuda.is_available()
+         and torch.cuda.get_device_properties(0).gcnArchName.split(":")[0] == "gfx950"),
+    reason="needs ROCm on a gfx950 GPU")
+def test_gfx950_sam3_mask_cleanup(monkeypatch):
+    from sam3.model.sam3_tracker_utils import fill_holes_in_mask_scores
+    from sam3.perflib import connected_components as cc
+
+    from web.field import sam3_rocm
+
+    monkeypatch.setattr(cc, "HAS_CC_TORCH", False)
+    monkeypatch.setattr(cc, "connected_components", lambda _: pytest.fail("used Triton"))
+    sam3_rocm.install()
+    dispatch = cc.connected_components
+    sam3_rocm.install()
+    assert cc.connected_components is dispatch
+
+    mask = torch.zeros((2, 1, 9, 11), dtype=torch.bool, device="cuda")
+    mask[0, 0, 1:6, 1:6] = True
+    mask[0, 0, 3, 3] = False
+    mask[0, 0, 6, 6] = True
+    mask[0, 0, 8, 10] = True
+    for x in (mask, mask[:, 0]):
+        labels, areas = dispatch(x)
+        assert labels.shape == areas.shape == mask.shape
+        assert labels.device == areas.device == mask.device
+        assert labels.dtype == areas.dtype == torch.int32
+        assert torch.equal(labels != 0, mask)
+        assert areas[0, 0, 6, 6].item() == 25
+        assert areas[0, 0, 8, 10].item() == 1
+        assert not areas[~mask].any()
+
+    scores = mask.float() * 2 - 1
+    cleaned = fill_holes_in_mask_scores(scores, max_area=2, fill_holes=True, remove_sprinkles=True)
+    expected = mask.clone()
+    expected[0, 0, 3, 3] = True
+    expected[0, 0, 8, 10] = False
+    assert torch.equal(cleaned > 0, expected)

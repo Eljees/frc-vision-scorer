@@ -14,11 +14,67 @@ import tempfile
 import threading
 from pathlib import Path
 
-from .config import KEYS, Store, detect, resolve
+from . import updates
+from .config import KEYS, Store, detect, probe, resolve
 from .diagnostics import PREFIX
 from .installer import APP, COMPOSE, JUDGE, install_blocker, install_steps, installation
 from .tuning import apply_tuning, context, matches, resolve_tuning
 from .weights import BUMPER, check_weights
+
+
+def docker_gpu_access(hw, inputs):
+    """Select ROCm on AMD. Use the NVIDIA toolkit unless local binds are needed."""
+    if hw.recommended == "amd-rocm":
+        return "rocm"
+    if access := inputs.get("PARALLAX_GPU_ACCESS"):
+        if access not in ("host", "toolkit"):
+            raise ValueError("NVIDIA requires PARALLAX_GPU_ACCESS=host or toolkit.")
+        return access
+    if (
+        hw.arch != "x86_64"
+        or hw.system != "Linux"
+        or not hw.gpu.startswith("NVIDIA")
+        or os.getenv("CUDA_VISIBLE_DEVICES", "0") != "0"
+        or os.getenv("DOCKER_HOST")
+        or Path("/dev/nvidia1").exists()
+        or shutil.which("nvidia-container-runtime-hook")
+    ):
+        return "toolkit"
+    required = [
+        "/dev/nvidia0",
+        "/dev/nvidiactl",
+        "/dev/nvidia-uvm",
+        "/dev/nvidia-uvm-tools",
+        "/usr/bin/nvidia-smi",
+        "/usr/lib/x86_64-linux-gnu/libcuda.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1",
+        "/usr/lib/x86_64-linux-gnu/libnvidia-ptxjitcompiler.so.1",
+    ]
+    if not all(Path(path).exists() for path in required):
+        return "toolkit"
+    if probe("docker", "context", "show") != "default":
+        return "toolkit"
+    runtimes = probe("docker", "info", "--format", "{{json .Runtimes}}")
+    return "host" if runtimes and "nvidia" not in runtimes else "toolkit"
+
+
+def docker_environment(hw, inputs):
+    access = docker_gpu_access(hw, inputs)
+    env = {"PARALLAX_GPU_ACCESS": access}
+    if access == "rocm":
+        devices = {
+            "PARALLAX_RENDER_GID": next(Path("/dev/dri").glob("renderD*"), None),
+            "PARALLAX_KFD_GID": Path("/dev/kfd"),
+        }
+        for key, device in devices.items():
+            if inputs.get(key):
+                env[key] = inputs[key]
+            elif device and device.exists():
+                env[key] = str(device.stat().st_gid)
+        kfd = env.get("PARALLAX_KFD_GID")
+        if kfd and kfd != env.setdefault("PARALLAX_RENDER_GID", kfd):
+            env["PARALLAX_GPU_ACCESS"] = "rocm-kfd"
+    return env
 
 
 def docker_command(env, name, python_args=None):
@@ -72,11 +128,32 @@ class Runtime:
         self.message = ""
         self.report = []
         self.candidate = None
+        self.available = None
+        self.updated = False
         self.lock = threading.Lock()
         self.log = self.store.directory / "launcher.log"
 
+    def check_update(self):
+        self.available = None
+        self.available = updates.latest()
+        self.message = (
+            f"Parallax {self.available} is available."
+            if self.available
+            else "No newer stable GitHub release is available."
+        )
+
+    def update(self):
+        if not self.available:
+            raise ValueError("Check for updates first.")
+        if self.running() or not free_port(self.store.load()["port"]):
+            raise ValueError("Stop the scorer before installing an update.")
+        self.message = updates.install(self.store.root, self.available)
+        self.updated = True
+        self.available = None
+
     def plan(self, values):
-        plan = resolve(self.hw, values, self.store.inputs())
+        inputs = self.store.inputs()
+        plan = resolve(self.hw, values, inputs)
         root = self.store.root
         missing = []
         plan["disk"] = shutil.disk_usage(root).free // 2**30
@@ -88,10 +165,14 @@ class Runtime:
         if plan["install_issue"]:
             return plan
         if plan["runtime"] == "docker":
+            key = (
+                "PARALLAX_ROCM_IMAGE" if plan["backend"] == "ROCm" else "PARALLAX_IMAGE"
+            )
+            setup["pull"] = bool(inputs[key])
+            if setup["pull"]:
+                setup["source"] = f"Configured {plan['backend']} image ({key})"
             if not setup["tools"]["docker"]:
-                plan["probe_issue"] = (
-                    "Install Docker with Compose and NVIDIA GPU support."
-                )
+                plan["probe_issue"] = "Install Docker with Compose and GPU support."
                 missing.append(plan["probe_issue"])
         else:
             for name, state in setup["environments"].items():
@@ -131,7 +212,12 @@ class Runtime:
                 env[k] = inputs[k]
         if plan["runtime"] == "docker":
             name = "parallax-" + secrets.token_hex(6)
+            if plan["backend"] == "ROCm":
+                for key in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
             cmd = docker_command(env, name, python_args)
+            env.update(docker_environment(self.hw, inputs))
             if python_args is None:
                 self.container = name
         else:
@@ -157,9 +243,22 @@ class Runtime:
         blocker = install_blocker(plan, repair)
         if blocker:
             raise ValueError(blocker)
+        install_env = {"SAM2_BUILD_CUDA": "0"}
         if plan["runtime"] == "docker":
-            (Path.home() / ".cache/parallax").mkdir(parents=True, exist_ok=True)
-            steps = [("Build the NVIDIA image", [*COMPOSE, "build", "parallax"])]
+            install_env.update(docker_environment(self.hw, self.store.inputs()))
+            home = Path(
+                self.store.inputs()["PARALLAX_HOME"] or Path.home() / ".cache/parallax"
+            )
+            if not home.is_absolute():
+                raise ValueError("PARALLAX_HOME must be an absolute path.")
+            home.mkdir(parents=True, exist_ok=True)
+            action = "pull" if plan["installation"]["pull"] else "build"
+            steps = [
+                (
+                    f"{action.title()} the {backend} image",
+                    [*COMPOSE, action, "parallax"],
+                )
+            ]
         else:
             steps = install_steps(
                 self.store.root,
@@ -179,7 +278,7 @@ class Runtime:
                     cwd=self.store.root,
                     stdout=log,
                     stderr=log,
-                    env=os.environ | {"SAM2_BUILD_CUDA": "0"},
+                    env=os.environ | install_env,
                 )
                 if result.returncode:
                     raise ValueError(f"{label} failed. See {self.log}.")
@@ -291,6 +390,24 @@ class Runtime:
         if apply:
             self.use_benchmark(values)
         return result
+
+    def preset_benchmark(self, values):
+        """Use the same single-view workload regardless of saved tuning."""
+        self.report = []
+        self.candidate = None
+        plan = self.plan(values)
+        if plan["benchmark_issue"]:
+            raise ValueError(plan["benchmark_issue"])
+        result = self._probe(plan, ["launcher.presets", plan["backend"]])
+        if not result:
+            raise ValueError("No preset timings returned.")
+        checks = self.report
+        try:
+            components = self.benchmark(values)
+        finally:
+            self.report = checks + self.report
+        self.message = "Preset and component benchmarks complete. No settings changed."
+        return result, components
 
     def use_benchmark(self, values):
         apply_tuning(self.store, self.plan(values), self.candidate)

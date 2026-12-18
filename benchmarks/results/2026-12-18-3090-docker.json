@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "local",
+  "hardware": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "gpu": "NVIDIA GeForce RTX 3090",
+    "driver": "620.73.04",
+    "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+    "cpus": 12,
+    "ram": 30,
+    "vram": 24576,
+    "colab": false
+  },
+  "runtime": "docker",
+  "profile": "nvidia-24gb",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 8,
+    "parallel_analysis": true,
+    "detector_ms": 7.417,
+    "load_ms": {
+      "1": 105.567,
+      "2": 59.676,
+      "4": 37.614,
+      "8": 28.541,
+      "12": 31.836
+    },
+    "hud_ms": {
+      "serial": 17.913,
+      "parallel": 16.759
+    },
+    "cpus": 12
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 24.233,
+          "peak_mib": 5288
+        },
+        {
+          "seconds": 24.15,
+          "peak_mib": 5288
+        },
+        {
+          "seconds": 24.27,
+          "peak_mib": 5288
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 48.469,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 48.305,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 48.369,
+          "peak_mib": 6018
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 72.313,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 72.899,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 72.925,
+          "peak_mib": 6018
+        }
+      ]
+    },
+    "loaders": 12,
+    "torch": "2.10.0a0+b4e4ee81d3.nv25.12"
+  }
+}

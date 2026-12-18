@@ -38,10 +38,10 @@ Run `./parallax install-desktop` to add **Parallax Launcher** to the Linux app m
 
 The hardware profile controls GPU settings, reader behavior and concurrency. Changing profiles leaves the launch method alone. Existing settings without a runtime use **Native**, including on DGX Spark. If you previously used the Spark container, choose **Docker** and save once.
 
-- **Native** uses Python environments in the checkout. Install the [system tools](../README.md#native-installs) first. **Install** fetches missing Git LFS weights, creates missing environments and resumes interrupted installs. Use **Repair dependencies** under **Hardware & dependencies** to update existing environments.
-- **Docker** builds the [NVIDIA Linux Compose image](../deploy/docker/README.md#first-run). This option works with NVIDIA x86-64 and ARM64 profiles and needs Docker GPU access. It does not need host ML environments. The container mounts the checkout including `.env`. Apple Silicon and AMD currently use Native.
+- **Native** uses Python environments in the checkout. Install the [system tools](../docs/installation.md#native-installs) first. **Install** fetches missing Git LFS weights, creates missing environments and resumes interrupted installs. Use **Repair dependencies** under **Hardware & dependencies** to update existing environments.
+- **Docker** builds or pulls the matching image for [NVIDIA x86-64 or ARM64](../deploy/docker/README.md#gpu-access) or [AMD ROCm x86-64](../deploy/docker/README.md#amd-rocm) on Linux. It uses the host GPU driver and mounts the checkout including `.env`. Use Native on Apple Silicon.
 
-**DGX Spark** uses the CUDA backend with shared memory. For a native install, use a CUDA 13 compatible driver, the Linux system tools and `build-essential cmake python3-dev`. Run `./parallax install --runtime native` to use [CUDA 13.0 PyTorch wheels](https://build.nvidia.com/spark/llama-factory/instructions) in the tracking and local Gemma environments. For Docker, choose **Build image** instead. Both paths still need a full match on GB10.
+**DGX Spark** uses the CUDA backend with shared memory. For a native install, use a CUDA 13 compatible driver, the Linux system tools and `build-essential cmake python3-dev`. Run `./parallax install --runtime native` to use [CUDA 13.0 PyTorch wheels](https://build.nvidia.com/spark/llama-factory/instructions) in the tracking and local Gemma environments. For Docker, choose **Build image** instead. The native [GB10 preset benchmark](../benchmarks/RESULTS.md) passed. Both paths still need a full match on GB10.
 
 ## CLI
 
@@ -66,7 +66,7 @@ Run these commands from the repository root. Use `./parallax --help` for the ful
 
 **Rescan** refreshes the detected hardware and Auto recommendations without changing manual selections. The launcher uses the first visible GPU. On Linux it checks CPU affinity and container CPU and RAM limits. **Hardware & dependencies** shows the processor, driver or macOS version, available GPU memory when reported, package source, environment status and missing files. Free GPU memory is a snapshot. The scorer checks again before admitting additional camera workers.
 
-- `./parallax install --dry-run` previews the selected recipe, environment status, host tools and missing model files. Native uses the repository pins for CUDA 12.8, CUDA 13.0 on ARM64, ROCm 7.1 or the Apple overrides. Docker uses the NVIDIA image's torch packages. Installation only requests the needed paths from Git LFS.
+- `./parallax install --dry-run` previews the selected recipe, environment status, host tools and missing model files. Native uses the repository pins for CUDA 12.8, CUDA 13.0 on ARM64, ROCm 7.1 or the Apple overrides. The NVIDIA image keeps its bundled PyTorch packages. The AMD image uses the native ROCm pins. Installation only requests the needed paths from Git LFS.
 - `./parallax install` preserves existing environments. A launcher-managed environment marked **outdated** has a different requirements fingerprint. An **existing** environment has no launcher fingerprint. Use `./parallax install --repair` to reapply pins in the selected checkout-local environments. This can downgrade packages. For Docker, rebuild with `./parallax install --runtime docker`.
 - `./parallax doctor` checks launch requirements, package versions, imports, GPU arithmetic and a torchvision kernel. Missing reader credentials still allow local checks. A launch blocker or failed check returns a nonzero exit code. Version differences are warnings, since working installations can use other builds. Add `--json` for structured results.
 - `./parallax doctor --models` also tracks a generated object across two frames, runs the bumper detector and PARSeq, and exercises local Gemma when selected. It uses the selected CUDA, ROCm or Metal backend. No hosted reader calls are made. This checks inference paths and cannot establish accuracy on real matches.
@@ -94,8 +94,8 @@ These are starting settings. See the [compatibility chart](../README.md#compatib
 
 | Profile | Selection and behavior |
 | --- | --- |
-| `nvidia-24gb`, `nvidia-32gb` | Linux x86-64 below 40 GiB, split at 29 GiB. Track one camera at a time. Local Gemma and SAM 3 take turns. Smaller cards may run out of memory. |
-| `nvidia-48gb`, `nvidia-80gb` | 40–63 GiB and 64+ GiB. Keep Gemma loaded. At 56 GiB or more of host RAM, allow one camera worker per four available CPUs, capped at three. |
+| `nvidia-24gb`, `nvidia-32gb` | Linux x86-64 below 40 GiB, split at 29 GiB. Auto tracks one camera at a time. The 32 GB profile allows two by request. Local Gemma and SAM 3 take turns. Smaller cards may run out of memory. |
+| `nvidia-48gb`, `nvidia-80gb` | 40–63 GiB and 64+ GiB. Keep Gemma loaded. Use the camera and job limits below. The scorer checks free memory after model loading. |
 | `colab` | One camera at a time, phase-exclusive local Gemma. |
 | `nvidia-spark` | Experimental Linux ARM64 GB10 support. One camera at a time with unified memory and phase-exclusive Gemma. |
 | `apple-silicon`, `amd-rocm` | Apple Silicon Metal and Linux ROCm use serial tracking. Explicitly select hosted Jev and provide a token for judge calls. |
@@ -113,7 +113,11 @@ The desktop and SSH web launcher show the recommendation beside **Auto** in each
 | Parallel jobs | Maximum submitted matches active in one scorer. One match can track while another runs analysis. Additional matches wait in the queue. | `--jobs auto` (also `0`), or `1`–`4` |
 | Parallel analysis | One extra CPU worker per match for floor tracking and radar drawing. Works even with one job and one camera. | `--parallel-analysis auto`, `on` or `off` |
 
-**Automatic recommendations** for the 48 GB and 80 GB NVIDIA profiles require at least 40 GiB of detected dedicated GPU memory. The launcher recommends two jobs with at least 16 available CPUs and 56 GiB of system RAM. Otherwise it recommends one. It enables parallel analysis with at least eight available CPUs per configured job. For example, with 16 CPUs, raising the limit from two to three jobs turns automatic analysis off. Other profiles start with one job and parallel analysis off.
+**Automatic recommendations** use the CPU quota and memory visible to the scorer. These are starting points from the [paired camera, job and analysis trials](../benchmarks/CONCURRENCY.md).
+
+- **Cameras.** Start with one. On a 48 or 80 GB profile with at least 40 GiB dedicated VRAM, 8 CPUs and 44 GiB system RAM, allow two. With 16 CPUs and 56 GiB system RAM, allow three if the GPU has at least 56 GiB or the reader is hosted. A resident reader takes up some of the memory needed by extra camera workers.
+- **Jobs.** Start with one. On the larger profiles, Auto permits two with at least 14 CPUs and 56 GiB system RAM.
+- **Analysis.** On dedicated Linux NVIDIA profiles, Auto enables the extra worker with at least 22 GiB VRAM, 28 GiB system RAM and 4 CPUs per configured job, for one or two jobs. Colab and shared-memory profiles start with it off. An applied local benchmark can change this choice.
 
 The scorer keeps SAM 3 tracking exclusive across jobs. Local Gemma must stay loaded to serve overlapping matches. If tracking unloads it, choose one job or explicitly opt in to hosted Jev. Forcing parallel analysis on requires at least four available CPUs. Extra jobs can increase memory use and slow individual matches. The [throughput measurements](../deploy/runpod/README.md#staggered-throughput-on-one-or-two-l40s-gpus) used two app processes. The launcher uses one process and one port, so check throughput and team labels on your own matches.
 
@@ -136,3 +140,13 @@ In `./parallax config`, `settings` holds the selected options, `recommendations`
 - `--reader auto` chooses local Gemma on NVIDIA. It never enables hosted calls, even if an old `.env` contains an empty `JEV_URL`. Use `--reader hosted` to explicitly send crops to TypeSafe, which may incur charges. PARSeq reads post-match digits locally. The existing shell scripts remain available for custom endpoints and vLLM.
 - The CLI and launcher share `~/.config/parallax/`. Set `PARALLAX_CONFIG_DIR` to a different absolute directory to isolate installations. The files are `settings.json`, `credentials.json` and `launcher.log`. Saved keys are plaintext with owner-only permissions. Shell credentials override launcher keys, followed by repository `.env` values. Never share credentials or unreviewed logs.
 - The launcher leaves `.env` and your global environment unchanged. The running app can still apply runtime and per-job overrides through [JobConfig](../web/job_config.py).
+
+## Updates and support
+
+Choose **Check for updates** or use `./parallax update`. Stop active scorers, review the available version, then choose **Download & install** or use `./parallax update --install`. This updates the checkout in place. Quit and reopen the launcher to load the new code. See [release and recovery instructions](../docs/releases.md) for Git requirements, dependencies and Docker image tags. The launcher makes the GitHub request only when you ask.
+
+**Report an issue** opens [GitHub Issues](https://github.com/Paradox2102/frc-vision-scorer/issues/new/choose). It sends no logs or credentials. Include the release number, launch method and the failing check. Keep private launcher links out of screenshots.
+
+## Compare presets
+
+Run `./parallax benchmark --presets --export my-gpu.json` for three SAM 3 timings per mode and a component report. It uses one view, one job, automatic loaders and the default chunk size for comparison, regardless of manual settings. It needs a cached checkpoint or approved model access. No settings are saved. The [hardware database](../benchmarks/README.md) explains how to review the file and contribute it. A matching example beside the mode selector shows the measured GPU name and the median time for a synthetic clip. It does not predict a full match time.

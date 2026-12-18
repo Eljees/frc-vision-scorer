@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "runpod",
+  "hardware": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "gpu": "NVIDIA A40",
+    "driver": "595.112.13",
+    "cpu": "Intel(R) Xeon(R) Gold 6342 CPU @ 2.80GHz",
+    "cpus": 8,
+    "ram": 47,
+    "vram": 46068,
+    "colab": false
+  },
+  "runtime": "native",
+  "profile": "nvidia-48gb",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 1,
+    "parallel_analysis": true,
+    "detector_ms": 8.076,
+    "load_ms": {
+      "1": 211.759,
+      "2": 230.895,
+      "4": 264.561,
+      "8": 203.012
+    },
+    "hud_ms": {
+      "serial": 33.495,
+      "parallel": 30.454
+    },
+    "cpus": 8
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 20.13,
+          "peak_mib": 5289
+        },
+        {
+          "seconds": 20.21,
+          "peak_mib": 5289
+        },
+        {
+          "seconds": 20.368,
+          "peak_mib": 5289
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 40.653,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 40.831,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 41.061,
+          "peak_mib": 6020
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 61.452,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 60.839,
+          "peak_mib": 6020
+        },
+        {
+          "seconds": 61.344,
+          "peak_mib": 6020
+        }
+      ]
+    },
+    "loaders": 8,
+    "torch": "2.10.0+cu128"
+  }
+}

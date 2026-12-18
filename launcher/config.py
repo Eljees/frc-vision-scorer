@@ -46,7 +46,7 @@ class Profile:
 
 PROFILES = {
     "nvidia-24gb": Profile("NVIDIA · up to 24 GB", "CUDA"),
-    "nvidia-32gb": Profile("NVIDIA · 32 GB", "CUDA"),
+    "nvidia-32gb": Profile("NVIDIA · 32 GB", "CUDA", 2),
     "nvidia-48gb": Profile("NVIDIA · 48 GB", "CUDA", 3, True),
     "nvidia-80gb": Profile("NVIDIA · 80 GB and up", "CUDA", 3, True),
     "nvidia-spark": Profile("DGX Spark · GB10", "CUDA"),
@@ -306,23 +306,51 @@ class Store:
         # Never expand a preference file into arbitrary child environment variables.
         return {
             key: os.environ.get(key, saved.get(key, existing.get(key))) or ""
-            for key in (*KEYS, "SAM3_CHECKPOINT")
+            for key in (
+                *KEYS,
+                "SAM3_CHECKPOINT",
+                "PARALLAX_GPU_ACCESS",
+                "PARALLAX_IMAGE",
+                "PARALLAX_ROCM_IMAGE",
+                "PARALLAX_RENDER_GID",
+                "PARALLAX_KFD_GID",
+                "PARALLAX_HOME",
+            )
         }
 
 
-def parallel_recommendations(hw, profile, large, jobs):
-    """Budget one tracking phase per GPU and one analysis worker per active job."""
-    # The L40S measurements used 16 cores and a resident reader. Keep Auto
-    # to two slots since only one match can track at a time on this GPU.
+def parallel_recommendations(hw, profile, large, cfg):
+    """Use the Curie trials as starting points. Admission checks run in the scorer."""
+    # A resident reader and the primary predictor left about 24 GiB on
+    # 48 GB cards. Two views needed 19.5 GiB free, three needed 30.2 GiB.
     workers = auto_jobs = 1
-    if large and hw.ram >= 56:
-        workers = min(profile.max_views, max(1, hw.cpus // 4))
-        if hw.cpus >= 16:
+    if large and hw.cpus >= 8 and hw.ram >= 44:
+        workers = 2
+        # Both 14-CPU hosts benefited from overlap. Leave the 8-CPU
+        # A40 result opt-in until a full queue confirms its RAM headroom.
+        if hw.cpus >= 14 and hw.ram >= 56:
             auto_jobs = 2
+            if hw.cpus >= 16 and (hw.vram >= 56 * 1024 or cfg["reader"] == "hosted"):
+                workers = 3
+
+    # Analysis uses one CPU helper per match. A single-camera RTX 3090
+    # benefited even when it couldn't fit a second tracking process.
+    jobs = cfg["jobs"] or auto_jobs
+    analysis_capable = (
+        profile.backend == "CUDA"
+        and profile is not PROFILES["colab"]
+        and not hw.unified_memory
+        and not hw.colab
+        and hw.vram >= 22 * 1024
+        and (large or not profile.resident)
+    )
     return {
-        "workers": workers,
+        "workers": min(profile.max_views, workers),
         "jobs": auto_jobs,
-        "parallel_analysis": large and hw.cpus >= 8 * (jobs or auto_jobs),
+        "parallel_analysis": analysis_capable
+        and hw.ram >= 28
+        and jobs <= 2
+        and hw.cpus >= 4 * jobs,
     }
 
 
@@ -341,9 +369,11 @@ def resolve(hw, values, inputs):
         install_issue = (
             "This profile does not match the detected GPU or operating system."
         )
-    elif runtime == "docker" and (hw.system != "Linux" or profile.backend != "CUDA"):
+    elif runtime == "docker" and (
+        hw.system != "Linux" or profile.backend not in ("CUDA", "ROCm")
+    ):
         install_issue = (
-            "The Docker image requires NVIDIA on Linux. Choose Native for this GPU."
+            "Docker requires NVIDIA or AMD ROCm on Linux. Choose Native for this GPU."
         )
     if install_issue:
         issues.append(install_issue)
@@ -351,14 +381,20 @@ def resolve(hw, values, inputs):
         notes.append(
             "Experimental DGX Spark support. Verify inference before scouting."
         )
+    if profile.backend == "ROCm" and "MI350" in hw.gpu.upper():
+        notes.append(
+            "On MI350, SAM 3 uses CPU mask cleanup to avoid a GPU kernel stall. "
+            "Test a complete match before using this GPU at an event."
+        )
     if profile.backend == "CUDA" and not hw.unified_memory and hw.vram < 22 * 1024:
         notes.append(
             "Below the 24 GB planning target. Check available memory before scouting."
         )
     # A manual profile must not assume that the host has more memory than detected.
     large = profile.resident and not hw.unified_memory and hw.vram >= 40 * 1024
-    limit = profile.max_views if large else 1
-    recommended = parallel_recommendations(hw, profile, large, cfg["jobs"])
+    two_views = name == "nvidia-32gb" and not hw.unified_memory and hw.vram >= 29 * 1024
+    limit = profile.max_views if large or two_views else 1
+    recommended = parallel_recommendations(hw, profile, large, cfg)
     workers = cfg["workers"] or recommended["workers"]
     jobs = cfg["jobs"] or recommended["jobs"]
     analysis = cfg["parallel_analysis"]
@@ -372,10 +408,17 @@ def resolve(hw, values, inputs):
         )
     elif large and recommended["jobs"] == 1:
         notes.append(
-            "Auto uses one job here. Two jobs are recommended with at least 16 CPUs and 56 GiB of system RAM."
+            "Auto uses one job here. Two jobs are recommended with at least 14 CPUs and 56 GiB of system RAM."
         )
     if workers > limit:
-        issues.append("Choose automatic or single-camera tracking for this GPU.")
+        issues.append(
+            f"Choose Auto or set the camera limit to {limit} or less on this GPU."
+        )
+    elif two_views and workers == 2:
+        notes.append(
+            "Two views fit on the tested RTX 5090, with a small speedup. "
+            "The scorer checks free memory again after loading SAM 3."
+        )
     if parallel_analysis and hw.cpus < 4:
         issues.append(
             "Parallel analysis needs at least 4 available CPUs. Choose Auto or Off."

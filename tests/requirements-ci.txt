@@ -1,0 +1,11 @@
+# CPU-only regression environment. Keep vision pins aligned with the scoring runtime.
+pytest==8.4.2
+python-dotenv==1.2.2
+numpy==2.3.5
+opencv-python-headless==5.1.0.95
+scipy==1.17.1
+shapely==2.1.2
+psutil==7.2.2
+pillow==12.0.0
+pupil-apriltags==1.0.4.post11
+huggingface-hub==1.6.0

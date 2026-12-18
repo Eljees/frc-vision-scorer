@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "version": "2026.1.0.0",
+  "provider": "vast",
+  "hardware": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "gpu": "NVIDIA GeForce RTX 5090",
+    "driver": "595.99.02",
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "cpus": 31,
+    "ram": 58,
+    "vram": 32607,
+    "colab": false
+  },
+  "runtime": "native",
+  "profile": "nvidia-32gb",
+  "cameras": 1,
+  "jobs": 1,
+  "micro": {
+    "frame_workers": 8,
+    "parallel_analysis": true,
+    "detector_ms": 3.896,
+    "load_ms": {
+      "1": 80.086,
+      "2": 44.599,
+      "4": 27.118,
+      "8": 19.607,
+      "16": 22.315
+    },
+    "hud_ms": {
+      "serial": 12.948,
+      "parallel": 11.796
+    },
+    "cpus": 31
+  },
+  "tracking": {
+    "samples": {
+      "speed": [
+        {
+          "seconds": 7.162,
+          "peak_mib": 5288
+        },
+        {
+          "seconds": 7.176,
+          "peak_mib": 5288
+        },
+        {
+          "seconds": 7.171,
+          "peak_mib": 5288
+        }
+      ],
+      "balanced": [
+        {
+          "seconds": 14.302,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 14.297,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 14.327,
+          "peak_mib": 6018
+        }
+      ],
+      "detail": [
+        {
+          "seconds": 21.478,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 21.499,
+          "peak_mib": 6018
+        },
+        {
+          "seconds": 21.499,
+          "peak_mib": 6018
+        }
+      ]
+    },
+    "loaders": 16,
+    "torch": "2.10.0+cu128"
+  }
+}

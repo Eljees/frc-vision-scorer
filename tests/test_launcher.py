@@ -48,7 +48,7 @@ def store(tmp_path, monkeypatch):
     [
         (nvidia(24), "nvidia-24gb", "1"),
         (nvidia(32), "nvidia-32gb", "1"),
-        (nvidia(45), "nvidia-48gb", "3"),
+        (nvidia(45), "nvidia-48gb", "2"),
         (nvidia(80, 8), "nvidia-80gb", "2"),
         (nvidia(80, 16, 32), "nvidia-80gb", "1"),
         (Hardware("Linux", "aarch64", "NVIDIA GB10", 0, 20, 128), "nvidia-spark", "1"),
@@ -106,16 +106,18 @@ def test_respects_memory_and_backend():
 @pytest.mark.parametrize(
     ("hw", "profile", "jobs", "analysis"),
     [
-        (nvidia(24), "auto", 1, False),
-        (nvidia(32), "auto", 1, False),
+        (nvidia(24), "auto", 1, True),
+        (nvidia(32), "auto", 1, True),
         (nvidia(39), "nvidia-80gb", 1, False),
         (nvidia(40, 16, 56), "auto", 2, True),
         (nvidia(48, 16, 55), "auto", 1, True),
-        (nvidia(48, 15), "auto", 1, True),
+        (nvidia(48, 14), "auto", 2, True),
+        (nvidia(48, 13), "auto", 1, True),
         (nvidia(48, 8), "auto", 1, True),
-        (nvidia(48, 7), "auto", 1, False),
+        (nvidia(48, 7), "auto", 1, True),
+        (nvidia(24, 3), "auto", 1, False),
         (nvidia(80, 32), "auto", 2, True),
-        (nvidia(80, 32), "nvidia-32gb", 1, False),
+        (nvidia(80, 32), "nvidia-32gb", 1, True),
         (Hardware("Linux", "aarch64", "GB10", 0, 20, 128), "auto", 1, False),
         (Hardware("Linux", "x86_64", "A100", 81920, 24, 96, True), "auto", 1, False),
     ],
@@ -132,11 +134,33 @@ def test_parallel_defaults(hw, profile, jobs, analysis):
     assert plan["env"]["PARALLEL_ANALYSIS"] == str(int(analysis))
 
 
+def test_measured_camera_limits_and_manual_opt_in():
+    for hw, expected in (
+        (nvidia(24, 12, 30), 1),
+        (nvidia(32, 16, 58), 1),
+        (nvidia(45, 8, 47), 2),
+        (nvidia(45, 14, 58), 2),
+        (nvidia(80, 14, 233), 2),
+        (nvidia(80, 16, 64), 3),
+    ):
+        plan = resolve(hw, {}, {})
+        assert plan["recommendations"]["workers"] == expected
+        assert plan["env"]["PARALLEL_ANALYSIS"] == "1"
+    assert not resolve(nvidia(32), {"workers": 2}, {})["issues"]
+    assert resolve(nvidia(32), {"workers": 3}, {})["issues"]
+    assert resolve(nvidia(24), {"workers": 2, "profile": "nvidia-32gb"}, {})["issues"]
+    assert resolve(nvidia(32), {"jobs": 2}, {})["issues"]
+    assert resolve(nvidia(24, 4, 30), {}, {})["env"]["PARALLEL_ANALYSIS"] == "1"
+    assert resolve(nvidia(45, 7), {"jobs": 2}, {})["env"]["PARALLEL_ANALYSIS"] == "0"
+    assert resolve(nvidia(45, 8), {"jobs": 2}, {})["env"]["PARALLEL_ANALYSIS"] == "1"
+    assert resolve(nvidia(24, 12, 16), {}, {})["env"]["PARALLEL_ANALYSIS"] == "0"
+
+
 def test_parallel_overrides_and_cpu_budget():
     hw = nvidia(48)
     manual = resolve(hw, {"workers": 1, "jobs": 1, "parallel_analysis": "off"}, {})
     assert manual["recommendations"] == {
-        "workers": 3,
+        "workers": 2,
         "jobs": 2,
         "parallel_analysis": True,
     }
@@ -147,7 +171,7 @@ def test_parallel_overrides_and_cpu_budget():
 
     extra = resolve(hw, {"jobs": 3}, {})
     assert not extra["issues"]
-    assert extra["env"]["SAM3_PARALLEL_MAX"] == "3"
+    assert extra["env"]["SAM3_PARALLEL_MAX"] == "2"
     assert extra["env"]["MAX_CONCURRENT_JOBS"] == "3"
     assert extra["env"]["PARALLEL_ANALYSIS"] == "0"
     assert any("More jobs" in note for note in extra["notes"])
@@ -272,23 +296,50 @@ def test_runtime_is_orthogonal_to_hardware_and_reader(store, hw, reader):
         assert env[key] == native["env"][key]
 
 
-@pytest.mark.parametrize(
-    "hw",
-    [
-        Hardware("Darwin", "arm64", "Apple M5", 0, 12, 24),
-        Hardware("Linux", "x86_64", "AMD", 24576, 12, 32),
-    ],
-)
-def test_nvidia_image_requires_cuda(store, hw):
+def test_docker_requires_supported_gpu(store):
+    hw = Hardware("Darwin", "arm64", "Apple M5", 0, 12, 24)
     r = Runtime(store, hw)
     values = {"runtime": "docker"}
     assert r.plan(values)["install_issue"]
     for action in (r.install, r.start, r.check):
-        with pytest.raises(ValueError, match="Docker image requires NVIDIA"):
+        with pytest.raises(ValueError, match="Docker requires NVIDIA or AMD"):
             action(values)
 
 
+def test_amd_docker_uses_rocm_for_build_and_start(store, monkeypatch):
+    r = Runtime(store, Hardware("Linux", "x86_64", "AMD Radeon", 24576, 12, 32))
+    values = {"runtime": "docker", "reader": "hosted"}
+    monkeypatch.setattr("launcher.installer.missing_weights", lambda *_: [])
+    monkeypatch.setattr("launcher.runtime.shutil.which", lambda name: name)
+    monkeypatch.setenv("PARALLAX_HOME", str(store.root / "cache"))
+    monkeypatch.setenv("PARALLAX_IMAGE", "some-nvidia-image")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
+    monkeypatch.setenv("JEV_TYPESAFE_API_TOKEN", "test-credential")
+    calls = []
+
+    def run(cmd, **kwargs):
+        assert kwargs["env"]["PARALLAX_GPU_ACCESS"] == "rocm"
+        calls.append(cmd[-2:])
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    plan = r.plan(values)
+    assert not plan["install_issue"] and plan["backend"] == "ROCm"
+    assert "deploy/docker/Dockerfile.rocm" in plan["installation"]["requirements"]
+    assert not plan["installation"]["environments"]
+    assert r.plan({"runtime": "docker"})["reader"] == "unselected"
+    r.install(values)
+    monkeypatch.setenv("PARALLAX_ROCM_IMAGE", "parallax:version-rocm")
+    r.install(values)
+    assert calls == [["build", "parallax"], ["pull", "parallax"]]
+    cmd, env = r.child(plan)
+    assert env["PARALLAX_GPU_ACCESS"] == "rocm"
+    assert env["JEV_URL"] == "" and "test-credential" not in cmd
+    assert "HIP_VISIBLE_DEVICES" in cmd and "FRC_JUDGE_VENV" not in cmd
+
+
 def test_docker_build_and_diagnostics_do_not_use_native_venvs(store, monkeypatch):
+    monkeypatch.setenv("PARALLAX_GPU_ACCESS", "toolkit")
     r = Runtime(store, nvidia(48))
     values = {"runtime": "docker"}
     calls = []
@@ -377,7 +428,7 @@ def test_web_and_cli_parity(store):
             [sys.executable, "-m", "launcher", *args], cwd=ROOT, env=env, text=True
         )
 
-    assert cli("--version").strip() == VERSION == "2026.1.0.0"
+    assert cli("--version").strip() == VERSION
     store.preferences.parent.mkdir()
     store.preferences.write_text('{"mode":"speed","profile":"nvidia-spark"}')
     assert store.load()["runtime"] == "native"

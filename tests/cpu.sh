@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Deliberate allowlist. No model downloads, provider access or reader lifecycle tests.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CUDA_VISIBLE_DEVICES=-1 HF_HUB_OFFLINE=1 YOLO_OFFLINE=true
+python -m pytest -q --deselect=tests/field/test_tracker_colourless_stationary.py::test_app_tracker_constructor_passes_knobs "$@" \
+  tests/test_{launcher*,sam3_rocm,cpu_budget,gt_scoring,runpod_rest_v2}.py \
+  tests/field/test_{fusion,mask_tracker,tracker_*,identity_confidence,number_lock,view_stride,window_labels}.py \
+  tests/field/test_{radar,season,reef_geometry,algae_geometry,overlay_geometry,sam3_checkpoint}.py
