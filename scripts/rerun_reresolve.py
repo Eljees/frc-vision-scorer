@@ -7,7 +7,9 @@ Usage:
 Writes a fresh replay under web/replays/<job_id> (does NOT overwrite the original).
 Uses a mock DB so it never touches the replays database.
 """
+import argparse
 import asyncio
+import uuid
 import sys
 from pathlib import Path
 
@@ -17,8 +19,8 @@ sys.path.insert(0, str(ROOT))
 from web.app import InferenceJob
 
 EVENT = "2026hop"
-SRC = ROOT / "web/uploads/43d5f2e2-4ff6-4c22-bcf6-74c0fa40c705.mp4"
-JOB_ID = "rerun-43d5f2e2-slice3"
+SRC = None
+JOB_ID = str(uuid.uuid4())
 
 
 # Match 2026hop_qm72 — resolved from TBA via the teams the original run read
@@ -42,10 +44,18 @@ def make_job():
 
 
 def main():
-    if not SRC.exists():
-        print(f"source video missing: {SRC}"); return 2
+    global SRC
+    from web.field.auto_calibrate import local_video_for
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--video", type=Path)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    SRC = args.video or local_video_for(MATCH_KEY)
+    if not SRC or not SRC.is_file():
+        parser.error(f"Use --video or ./parallax dev prepare {MATCH_KEY}")
+    print(f"Replay ID: {JOB_ID}")
     job = make_job()
-    if "--check" in sys.argv:
+    if args.check:
         ok = job._init_field_tracking()
         print(f"_init_field_tracking -> {ok}")
         print(f"  event_key={job.event_key} calib={'set' if job.calib is not None else None} "

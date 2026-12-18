@@ -1,5 +1,5 @@
 """HUD drawing shared by the live analysis loop and the post-finalize renderer
-(docs/superpowers/specs/2026-11-10-hud-post-render-design.md section 1).
+(docs/code-map.md).
 
 Pure functions: explicit inputs, no job state. The live loop passes live labels
 and live flags; web/hud_render.py passes final labels and the flags recorded in

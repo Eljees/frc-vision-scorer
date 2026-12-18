@@ -1,5 +1,5 @@
-"""Golden image of the live HUD (docs/superpowers/specs/2026-11-10-hud-post-render-design.md
-section 8). One synthetic frame with 2 robots (one with a SAM mask), a coasting
+"""Golden image of the live HUD (docs/code-map.md).
+One synthetic frame with 2 robots (one with a SAM mask), a coasting
 ghost, 2 hubs, a hub box, a skipped ball and robot detection, OCR regions, the
 wireframe off, a radar with a trail and a scouted route, and 2 corner views (one
 detection near a slot, one not). tests/data/hud_live_golden.png was captured from

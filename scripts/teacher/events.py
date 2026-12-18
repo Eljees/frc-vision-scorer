@@ -1,5 +1,5 @@
 """Default harvest scope + event-level splits for the teacher-distillation data
-(design: docs/superpowers/specs/2026-11-10-teacher-distillation-design.md, §3).
+(design: docs/code-map.md).
 
 Match lists were picked from TBA on 2026-11-10 (quals with a YouTube video;
 local ``data/test_footage/<match_key>.mp4`` matches preferred; otherwise ~15

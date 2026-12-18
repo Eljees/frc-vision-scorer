@@ -231,8 +231,7 @@ local server and a full-event rehearsal, but not yet at a live event.
 ## Configuration
 
 Almost every pipeline setting is a "knob" with an environment variable and a
-per-job override. The full list with defaults and notes is in
-[web/job_config.py](../web/job_config.py). The ones you're most likely to touch:
+per-job override. See the [generated reference](settings.md) for defaults, limits, aliases and status. The ones you're most likely to touch:
 
 | Variable | What it does |
 |---|---|

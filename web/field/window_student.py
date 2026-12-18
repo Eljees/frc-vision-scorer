@@ -1,6 +1,6 @@
 """S1 student digit reader for the window-label stage (window_labels_reader knob).
 
-Teacher-distillation spec section 14 (docs/superpowers/specs/2026-11-10-teacher-distillation-design.md).
+See docs/code-map.md for the identity workflow.
 
 S1 (web/students/digit_reader.py; trained by scripts/teacher/students/digits.py)
 was trained on the harvester's bumper crops: the 2026cur_v3 bumper detector

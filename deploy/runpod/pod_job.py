@@ -175,6 +175,8 @@ def main() -> int:
     ap.add_argument("--video", required=True)
     ap.add_argument("--match-key", required=True)
     ap.add_argument("--event", required=True)
+    ap.add_argument("--loaded-event", action="store_true",
+                    help="Require this event to be loaded already, preserving reviewed calibration")
     ap.add_argument("--config-json", default="{}")
     ap.add_argument("--out", required=True)
     ap.add_argument("--label", default="")
@@ -217,8 +219,9 @@ def main() -> int:
             rec.update(status="error", error=f"server busy with job {active['job_id']}")
             return 2
         rec.update(status="loading_event")
-        ev = http_json(f"{base}/api/event/load", {"event_key": a.event}, timeout=300)
-        if "event_key" not in ev:
+        ev = (http_json(f"{base}/api/event/current") if a.loaded_event else
+              http_json(f"{base}/api/event/load", {"event_key": a.event}, timeout=300))
+        if "event_key" not in ev or (a.loaded_event and ev["event_key"] != a.event):
             rec.update(status="error", error=f"event load failed: {str(ev)[:300]}")
             return 2
 

@@ -34,15 +34,11 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from web.field import store  # noqa: E402
+from web.field.auto_calibrate import local_video_for  # noqa: E402
 from web.field.detect_schema import DetectionSchema  # noqa: E402
 from web.field.match_order import select_epoch  # noqa: E402
 
-GT_MATCHES = [
-    ("2026cur", "2026cur_qm8", REPO / "data/videos/2026cur_qm8.mp4"),
-    ("2026hop", "2026hop_qm45", REPO / "data/videos/2026hop_qm45.mp4"),
-    ("2026casnd", "2026casnd_qm14", REPO / "web/uploads/video_0b2a24cf300f3a7727268ce4259b1e2c.mp4"),
-    ("2025hop", "2025hop_qm2", REPO / "data/test_footage/2025hop_qm2.mp4"),
-]
+GT_MATCHES = ("2026cur_qm8", "2026hop_qm45", "2026casnd_qm14", "2025hop_qm2")
 
 
 def load_gt_tracks(match_key: str) -> Tuple[Optional[Path], Dict[int, List[Tuple[float, float, str]]]]:
@@ -130,16 +126,13 @@ def main() -> None:
     cache: dict = {}
     summary: dict = {}
 
-    for ev, mk, vid in GT_MATCHES:
+    for mk in GT_MATCHES:
+        ev = mk.split("_")[0]
         gt_vid, by_frame = load_gt_tracks(mk)
-        if gt_vid is not None and gt_vid.exists():
-            vid = gt_vid
-        elif not vid.exists():
-            cands = list((REPO / "data/test_footage").glob(f"{mk}.mp4")) + list((REPO / "data/videos").glob(f"{mk}.mp4"))
-            if not cands:
-                print(f"[skip] {mk}: video not found")
-                continue
-            vid = cands[0]
+        vid = gt_vid or local_video_for(mk)
+        if not vid:
+            print(f"[skip] {mk}: run ./parallax dev prepare {mk}")
+            continue
         crops = load_event_crops(ev)
 
         all_fs = sorted(by_frame)

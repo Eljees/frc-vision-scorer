@@ -1,5 +1,5 @@
 """Render a replay's HUD video after finalize, with the FINAL labels
-(docs/superpowers/specs/2026-11-10-hud-post-render-design.md sections 5-6).
+(docs/code-map.md).
 
     python -m web.hud_render <replay_id> [--db PATH]
 

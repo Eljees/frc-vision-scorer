@@ -1,5 +1,7 @@
 # Selective mask propagation — the same-alliance mask-convergence gap
 
+> Historical notes. See [current settings](settings.md), [experiment decisions](experiments.md) and the [development workflow](development.md) before running these examples.
+
 **Status:** open problem, discovered Jul 19 2026 after the window merge/cap fix landed (`selective_sam_budget_frac`, commit a2f3a846). Selective mask propagation (`selective_mask_prop`, default OFF) is now cost-correct on qm11 but has a quality regression isolated to one mechanism. This doc scopes that mechanism and the candidate fixes so the next session can start from the diagnosis, not the symptom.
 
 **Update Jul 20 2026:** fixes #1 and #2 were implemented (`selective_mask_overlap_exit`, `selective_kill_coast`, both default OFF) and A/B'd — **both are dead on qm11**. See "Blue-gap A/B results" below. The kills are total mask collapses (identical outcomes at 0.90/0.95/0.97), and 5 of 7 killed windows are *born converged* (no pre-convergence SAM state exists to coast from), which reframes the problem: the same-alliance confusion predates the windows. Fix #3 (appearance term in TBD) is the remaining candidate.
@@ -57,7 +59,7 @@ Red improved because reds were more separated on this match — their windows se
 
 ## Blue-gap A/B results (Jul 20 2026)
 
-Six-arm `--profile blue-gap` run on qm11. Baseline reproduced exactly
+Six-arm `--historical-profile blue-gap` run on qm11. Baseline reproduced exactly
 (0.816/0.594/1.037, third time); every selective arm came back **byte-identical**
 to the selective control (agg 0.883, blue 1.033, red 0.733; blue_cov
 4786=26 3181=52 2992=73). Config receipt verified per arm in the server log;
@@ -69,7 +71,7 @@ sam_frames=130 = 72%). The convergences exceed 0.97 pixel-IoU — total mask
 collapse, not partial overlap. No threshold value rescues these windows.
 
 **Fix #2 (kill-coast) never engages.** A `coast=` diagnostic added to the
-`[selective]` per-view log line (probe: `--profile coast-probe`) shows zero
+`[selective]` per-view log line (probe: `--historical-profile coast-probe`) shows zero
 coasted entries across all 7 kills:
 
 ```
@@ -112,7 +114,7 @@ never-seeded robot; the blue regression is entirely 3181 (100→52) and
 ## Appearance-term results (Jul 20 2026, fix #3) — works, but the blue diagnosis was WRONG
 
 `selective_app_weight` (DINOv3 term in the TBD cost, spec
-`docs/superpowers/specs/2026-07-20-selective-appearance-term-design.md`,
+`docs/SAM3.md`,
 merged on this branch) swept 0.3/0.6/1.0 on qm11 auto:
 
 | arm | agg | blue | red | main windows | killed | sam_frames |
@@ -208,8 +210,8 @@ Candidate fixes (fix #1's design approved and built; #2/#3 not yet approved):
    confident box; existing exit machine + budget cap apply. Mirrors exactly
    what baseline does right. **Implemented** (`selective_starve_windows`,
    default OFF; `selective_starve_trigger`, `selective_starve_max_frames`) —
-   spec `docs/superpowers/specs/2026-07-21-selective-starvation-windows-design.md`,
-   `--profile starve` in `scripts/ab_qm8.py`. A/B'd Jul 21 — see
+   spec `docs/SAM3.md`,
+   `--historical-profile starve` in `scripts/ab_qm8.py`. A/B'd Jul 21 — see
    "Starvation-window A/B results" below.
 2. **Zero-velocity coast-emit + appearance reacquisition** — emit coasted
    boxes as `tbd_coast` evidence (accurate for parked robots) + embed-vs-EMA
@@ -219,7 +221,7 @@ Candidate fixes (fix #1's design approved and built; #2/#3 not yet approved):
 
 ## Starvation-window A/B results (Jul 21 2026, fix #1)
 
-Three-arm `--profile starve --full-match --restart-between` on qm11
+Three-arm `--historical-profile starve --full-match --restart-between` on qm11
 (/tmp/frc-ab-starve-qm11.json; jobs c40f277f / b89bc7b1 / ddf07026). Both
 controls reproduced exactly (baseline 0.983/1.062/0.903 with blue cov
 100/100/26; sel-app03 0.837/1.034/0.639 with the 52/73/26 cliffs). No
@@ -256,7 +258,7 @@ sliver mask beats baseline's whole-match-polluted track. Red held.
    before the robot reappears, so the swap re-binding never happens. Fixing
    this needs a starve-specific dark tolerance (design question, not a knob).
 
-**Cap probe (`--profile starve-cap`, `selective_starve_max_frames=240`, job
+**Cap probe (`--historical-profile starve-cap`, `selective_starve_max_frames=240`, job
 f6176320): the cap is NOT the fix.** Scored metrics byte-identical to the
 uncapped arm (0.953/1.263/0.642, same coverage/lag). The knob demonstrably
 applied — corner_left's episode structure changed completely (15 episodes
@@ -331,12 +333,11 @@ open a window for it).
 
 ## How to evaluate
 
-Server launch: `web/start_all.sh` (vLLM reader, job-managed). qm11 A/B:
+For today's QM11 comparison, prepare the recording with `./parallax dev prepare 2026cur_qm11`, start the scorer with `./parallax start` and review calibration. The Manta comparison below needs Manta access. The original July trials used vLLM and different defaults.
 
 ```
 .venv/bin/python scripts/ab_qm8.py --profile selective \
-    --match-key 2026cur_qm11 --match 11 \
-    --video web/uploads/video_85447fcf12e7e4689ebde452b498a32d.mp4 \
+    --match-key 2026cur_qm11 \
     --results /tmp/frc-ab-selective-qm11.json
 ```
 
@@ -345,7 +346,7 @@ Watch, per view, in the job's `web/logs/*.log`:
 - `blue_meanNN` and blue coverage in the harness summary — the metric that must recover toward 0.594.
 - `sam_frames (pct% of uniform)` — must stay ≤ 100% (don't regress the cost win).
 
-Baseline must reproduce `agg_meanNN` 0.816 each run (it has, twice) — if it doesn't, the setup drifted and the selective numbers are untrustworthy.
+The July baseline reproduced `agg_meanNN` 0.816 twice. Establish a new baseline when changing settings, recordings or revisions.
 
 **Do not treat parity with baseline as the only bar.** Selective already wins on red and on speed; the goal is recovering blue without losing those. A config that lands `agg_meanNN` at/below 0.816 *and* keeps main `sam_frames` under 100% is the flip-the-default candidate — validate it across qm8–qm12, not just qm11, before any default change.
 

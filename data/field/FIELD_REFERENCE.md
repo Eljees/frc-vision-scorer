@@ -1,7 +1,7 @@
 # 2026 REBUILT — Field Reference
 
 Reference data for the field-coordinate rework (see
-`docs/superpowers/specs/2026-05-28-field-coordinate-foundation-design.md`).
+`docs/code-map.md`).
 
 ## Canonical source & coordinate frame
 

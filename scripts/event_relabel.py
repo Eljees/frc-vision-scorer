@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Relabel an event's matches against the event lineup store, in schedule order.
 
-Spec: docs/superpowers/specs/2026-11-10-event-lineup-design.md section 6.
+See docs/code-map.md.
 For every selected match it runs scripts/relabel_replay.relabel_one on the
 match's latest qualifying replay (status complete, full match, not
 user-stopped, window_labels on; read from summary.config / summary.stopped

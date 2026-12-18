@@ -1,5 +1,7 @@
 # Max-quality live swarm — plan (Nov 13 2026, nothing rented yet)
 
+> Historical notes. See [current settings](settings.md), [experiment decisions](experiments.md) and the [development workflow](development.md) before running these examples.
+
 **Goal.** At a live event, run every match at the highest-quality config we can find,
 even if one match takes ~25 min, and keep results within **~30 min of the video
 appearing** by staggering matches across a small swarm of pods.

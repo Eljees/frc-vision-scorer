@@ -173,9 +173,9 @@ def test_2025_motion_check_never_sees_the_layout_switch(app_mod, tmp_path, monke
         checks.append(fr) or {"best_m": 0.05, "n_tags": 5, "min_tags_used": 3, "frames": 6,
                               "frames_used": 6}))
     monkeypatch.setattr(cpm, "_overlay_on_median", lambda *a, **k: None)
-    monkeypatch.setattr(ac, "make_detect_fn", lambda: (lambda f: {}))
+    monkeypatch.setattr(ac, "make_detect_fn", lambda *, families: (lambda f: {}))
     import web.field.tag_locator as tl
-    monkeypatch.setattr(tl, "make_roi_detect_fn", lambda: (lambda *a, **k: {}))
+    monkeypatch.setattr(tl, "make_roi_detect_fn", lambda *, families: (lambda *a, **k: {}))
     out = app_mod.InferenceJob._corner_per_match_step(job)
     assert out["corner_left"]["status"] == "kept"
     assert [v.name for v in job.views] == ["main", "corner_left"]
@@ -193,9 +193,9 @@ def test_2025_without_the_clamp_the_switch_drops_the_corner(app_mod, tmp_path, m
         "moved": window[1] >= truth, "t_s": truth + 1.0, "shift_px": 80.0,
         "stepping": [1, 2], "two_sided": [1, 2], "per_tag": {}, "samples": 40})
     monkeypatch.setattr(cpm, "_overlay_on_median", lambda *a, **k: None)
-    monkeypatch.setattr(ac, "make_detect_fn", lambda: (lambda f: {}))
+    monkeypatch.setattr(ac, "make_detect_fn", lambda *, families: (lambda f: {}))
     import web.field.tag_locator as tl
-    monkeypatch.setattr(tl, "make_roi_detect_fn", lambda: (lambda *a, **k: {}))
+    monkeypatch.setattr(tl, "make_roi_detect_fn", lambda *, families: (lambda *a, **k: {}))
     out = app_mod.InferenceJob._corner_per_match_step(job)
     assert out["corner_left"]["status"] == "dropped"
 

@@ -687,8 +687,8 @@ _REPLAY_COLUMNS = [
     "processing_sec", "timings", "render_status", "render_error",
 ]
 
-# HUD post-render (docs/superpowers/specs/2026-11-10-hud-post-render-design.md
-# section 7): replays.render_status is NULL (live-encoded), queued, rendering,
+# HUD post-render (docs/code-map.md)
+# replays.render_status is NULL (live-encoded), queued, rendering,
 # rendered or render_failed (+ render_error). A finished render also updates
 # the video columns below.
 RENDER_STATUSES = ("queued", "rendering", "rendered", "render_failed")

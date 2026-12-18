@@ -1,5 +1,7 @@
 # Technology Upgrade Review — July 2026
 
+> Historical notes. See [current settings](settings.md), [experiment decisions](experiments.md) and the [development workflow](development.md) before running these examples.
+
 Survey of technologies worth adding or upgrading for better **tracking**, **identifying**,
 and **2D movement-track plotting**, grounded in the current pipeline internals and a
 web-research pass over the mid-2026 state of the art (detection/tracking, identity/OCR/re-ID,

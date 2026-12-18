@@ -1,7 +1,7 @@
 """Event lineup store: the lineup anchors of every match of an event, so a
 later match's lineup card can borrow rows for teams it did not read twice.
 
-Spec: docs/superpowers/specs/2026-11-10-event-lineup-design.md section 1.
+See docs/code-map.md.
 
 Rows: table ``event_anchors`` in frc_scorer.db (created by
 web/database.init_db and by ``replace`` / ``clear`` here). Tiles: JPEG files

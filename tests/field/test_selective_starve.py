@@ -4,7 +4,7 @@ Trigger: a TBD track never observed again, with a dark tail of at least
 ``starve_trigger`` frames to sequence end and an off-border last box, opens a
 window at ``entry = last_seen`` via the normal backward seed walk. Pure
 numpy/synthetic history; no GPU, no torch. Spec:
-docs/superpowers/specs/2026-07-21-selective-starvation-windows-design.md
+docs/SAM3.md
 """
 import numpy as np
 

@@ -34,7 +34,7 @@ and the main calibration version from summary.calibration_version (else
 select_epoch, with a warning). --calibration-version and
 --ground-center-offset override.
 
-Event lineup (docs/superpowers/specs/2026-11-10-event-lineup-design.md):
+Event lineup (docs/code-map.md):
 --event-lineup borrows lineup rows from the anchor store (namespace
 --namespace, default live); --before-match N borrows only from matches
 numbered below N; --store-write writes this replay's anchors to that

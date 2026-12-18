@@ -1,6 +1,6 @@
 """Automatic per-camera calibration when an event loads (review-first).
 
-Spec: docs/superpowers/specs/2026-11-10-auto-calibration-review-design.md
+See docs/code-map.md
 
 Given one reference match's footage, each camera gets ONE of:
   * full_solve  — the event has no calibration for the camera: aggregate AprilTag

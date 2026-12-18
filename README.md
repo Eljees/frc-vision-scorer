@@ -9,7 +9,7 @@ scouting data: auto paths, heatmaps, cycle counts, defense time and more. No
 human scouters, no cameras or equipment at the event, and no per-event
 training.
 
-[Install](#install) · [Compatibility](#compatibility-chart) · [Hardware benchmarks](benchmarks/RESULTS.md) · [Releases](docs/releases.md) · [Report an issue](https://github.com/Paradox2102/frc-vision-scorer/issues/new/choose)
+[Install](#install) · [Contribute](CONTRIBUTING.md) · [Developer guide](docs/development.md) · [Compatibility](#compatibility-chart) · [Hardware benchmarks](benchmarks/RESULTS.md) · [Releases](docs/releases.md) · [Report an issue](https://github.com/Paradox2102/frc-vision-scorer/issues/new/choose)
 
 Built by FRC Team 2102 (Team Paradox) during the 2026 REBUILT season. It's a
 work in progress. Tracking and identity are the best-tested parts. Treat
@@ -192,6 +192,10 @@ VRAM figures do not add together on a Mac or Spark.
 See [the batch results](showcase/static/hosting/benchmark.csv) and
 [full-match measurements](deploy/runpod/README.md#parallel-camera-tracking)
 for the hardware, settings and timing differences.
+
+## Contributing
+
+[Run a reference match](docs/development.md), [find the stage and its tests](docs/code-map.md) or [submit a hardware report](benchmarks/README.md). The [contributor guide](CONTRIBUTING.md) lists six project skills for Claude Code and Codex. Check [past experiments](docs/experiments.md) and [current settings](docs/settings.md) before planning an A/B test.
 
 ## Tests
 

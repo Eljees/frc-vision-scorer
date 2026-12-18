@@ -1,5 +1,7 @@
 # Re-ID Acceptance Test
 
+> Historical notes. See [current settings](../settings.md), [experiment decisions](../experiments.md) and the [development workflow](../development.md) before running these examples.
+
 ## Purpose
 
 Measure three things on a real match clip before and after tuning:

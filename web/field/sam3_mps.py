@@ -9,7 +9,7 @@ changed, and the hook is installed on macOS only (see ``sam3_tracker``).
 Two kinds of rule:
 - ``_EVERYWHERE``: the same few CUDA idioms, in every module.
 - ``PATCHED_BY_NAME``: exact edits in named modules. Each must match the pinned
-  package (pyproject.toml) the stated number of times, or the import fails with
+  package (deploy/runpod/requirements-runpod-git.txt) the stated number of times, or the import fails with
   the module's name, so an updated package cannot run half rewritten.
 
 Base SAM 3 only. The SAM 3.1 multiplex modules read CUDA device properties at
@@ -168,7 +168,7 @@ def rewrite(module: str, source: str) -> str:
         if found != times:
             raise ImportError(
                 f"{module}: expected {times} x {old.strip()!r}, found {found}. The installed "
-                "sam3 is not the commit pinned in pyproject.toml; update web/field/sam3_mps.py")
+                "sam3 is not the commit pinned in deploy/runpod/requirements-runpod-git.txt; update web/field/sam3_mps.py")
         source = source.replace(old, new)
     for pattern, replacement in _EVERYWHERE:
         source = pattern.sub(replacement, source)

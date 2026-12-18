@@ -1333,7 +1333,6 @@ def _sam2_checkpoint_present(size: str) -> bool:
 # propagate_in_video per chunk, which trips "accessing tensor output of CUDAGraphs that
 # has been overwritten").  Only safe with reprompt disabled.  Enable via SAM2_VOS_OPTIMIZED=1.
 SAM2_VOS_OPTIMIZED = os.environ.get("SAM2_VOS_OPTIMIZED", "0") not in ("0", "false", "False")
-SAM3_USE_FA3 = os.environ.get("SAM3_USE_FA3", "0") not in ("0", "false", "False")
 
 # SAM tracking frame rate — the single biggest *controllable* speed lever.  Total SAM
 # time is near-linear in the number of tracked frames, and frame count = source_fps /
@@ -1459,8 +1458,7 @@ CALIB_CHECK_SAMPLE_FRAMES = int(os.environ.get("CALIB_CHECK_SAMPLE_FRAMES", "5")
 # operator approves (promotes to a new epoch) or rejects (falls back to today's
 # manual recalibration). Set to 0 to keep the old abort-straight-to-manual behavior.
 CALIB_AUTOFIX_ENABLED = os.environ.get("CALIB_AUTOFIX_ENABLED", "1") not in ("0", "false", "False")
-# Auto-calibration on event load (docs/superpowers/specs/2026-11-10-auto-calibration-
-# review-design.md): loading an event schedules a background solve/verify per camera
+# Auto-calibration on event load (docs/code-map.md): loading an event schedules a background solve/verify per camera
 # whose result waits for operator confirmation on /calibrate. 0 disables the hook
 # (the /api/calibration/auto/run route still works).
 AUTO_CALIB_ON_LOAD = os.environ.get("AUTO_CALIB_ON_LOAD", "1") not in ("0", "false", "False")
@@ -10158,6 +10156,8 @@ class InferenceJob:
                 config[k] = getattr(cfg, k)
         out = {"config": config, "stopped": bool(getattr(self, "_stopped", False)),
                "calibration_version": getattr(self, "_calib_version_id", None)}
+        if hasattr(self, "use_mask_tracker"):
+            out["tracking_backend_used"] = self.tracking_backend if self.use_mask_tracker else "kalman"
         corners = getattr(self, "_corner_calib_outcomes", None)
         if corners:          # per-match corner step outcome (kept / adopted / dropped)
             out["corner_calibration"] = corners
@@ -11485,7 +11485,6 @@ class InferenceJob:
                                 offload_state_to_cpu=offload_st,
                                 compile_model=(self.config.sam3_compile and device == "cuda"),
                                 max_objects=max(MAX_TRACKED_ROBOTS * 3, 20),
-                                use_fa3=SAM3_USE_FA3,
                                 chunk_frames=self.config.sam3_chunk_frames,
                                 multiplex=self.config.sam3_multiplex,
                                 skip_detector_heads=self.config.sam3_skip_detector_heads,
@@ -14163,7 +14162,7 @@ class InferenceJob:
                 print(f"[hud-render] could not record the queue failure: {e2}")
 
 
-# --- HUD post-render queue (docs/superpowers/specs/2026-11-10-hud-post-render-design.md) ---
+# --- HUD post-render queue (docs/code-map.md) ---
 # One global queue and one worker: renders run one at a time, each in its own
 # `python -m web.hud_render` subprocess, so a render never competes with the
 # next job's analysis loop for the GIL. The subprocess records rendering /
@@ -15433,7 +15432,7 @@ async def calibration_autofix_reject(request: Request):
 
 
 # --- Auto-calibration on event load ------------------------------------------
-# Spec: docs/superpowers/specs/2026-11-10-auto-calibration-review-design.md.
+# See docs/code-map.md.
 # One background asyncio task per event; the heavy per-camera work runs in a worker
 # thread. Results are REVIEW records (field_store.*_auto_record) — nothing becomes a
 # calibration version until the operator confirms it (or saves a manual solve).
@@ -18960,7 +18959,7 @@ async def infer(
         vlm_models.get(job_config.vlm_model)
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
-    if not _sam2_checkpoint_present(job_config.sam2_model_size):
+    if job_config.tracking_backend == "sam2" and not _sam2_checkpoint_present(job_config.sam2_model_size):
         print(f"  [sam2] WARNING: '{job_config.sam2_model_size}' checkpoint not found at "
               f"{_SAM2_MODELS[job_config.sam2_model_size][1]}; "
               f"SAM2 will fall back to Kalman tracking.")

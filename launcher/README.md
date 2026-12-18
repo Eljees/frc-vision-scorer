@@ -62,6 +62,8 @@ Run these commands from the repository root. Use `./parallax --help` for the ful
 
 `setup` saves CLI preferences. Use `./parallax setup --runtime docker` to select Compose while keeping your hardware preferences. For example, `./parallax start --mode speed --port 8010` makes one temporary override. Ctrl+C stops that server. `./parallax setup --reset` restores the default preferences and keeps credentials and separate benchmark results. The `--keys` prompt accepts a dash to forget an individual launcher key. An existing shell or dotenv key can still be present.
 
+For a real match, use the [development commands](../docs/development.md) from the same checkout. Run `./parallax dev --help` for preparation, timing and evaluation.
+
 ### Installation and diagnostics
 
 **Rescan** refreshes the detected hardware and Auto recommendations without changing manual selections. The launcher uses the first visible GPU. On Linux it checks CPU affinity and container CPU and RAM limits. **Hardware & dependencies** shows the processor, driver or macOS version, available GPU memory when reported, package source, environment status and missing files. Free GPU memory is a snapshot. The scorer checks again before admitting additional camera workers.

@@ -439,6 +439,11 @@ def test_replay_provenance_records_config_stop_and_calibration():
     assert prov["config"]["window_labels"] is True
     assert prov["config"]["ground_center_offset_m"] == 0.2
     json.dumps(prov)                                        # goes into meta.json
+    job.use_mask_tracker = True
+    job.tracking_backend = "sam3"
+    assert job._replay_provenance()["tracking_backend_used"] == "sam3"
+    job.use_mask_tracker = False
+    assert job._replay_provenance()["tracking_backend_used"] == "kalman"
     bare = InferenceJob.__new__(InferenceJob)
     assert InferenceJob._replay_provenance(bare) == {"config": {}, "stopped": False,
                                                      "calibration_version": None}

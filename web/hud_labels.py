@@ -1,5 +1,5 @@
 """Final labels and tag strings for the post-finalize HUD render
-(docs/superpowers/specs/2026-11-10-hud-post-render-design.md section 2).
+(docs/code-map.md).
 
 Pure: no I/O. A slot's label at replay frame i is
 ``meta.frames[i].robots[slot].team_number`` (AMBIGUOUS / empty = unlabelled),

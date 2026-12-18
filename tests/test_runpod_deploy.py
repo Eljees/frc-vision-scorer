@@ -319,9 +319,10 @@ def test_requirements_pins():
     assert not any(l.strip().lower().startswith("vllm") for l in req.splitlines())
     assert "yt-dlp==2026.12.6" in req and "yt-dlp-ejs==" in req   # team1241: JS challenge solver
     git_req = (RUNPOD / "requirements-runpod-git.txt").read_text()
-    pyproject = (REPO / "pyproject.toml").read_text()
+    from launcher.installer import APP, requirements
+    assert Path("deploy/runpod/requirements-runpod-git.txt") in requirements(APP, "CUDA")
     for commit in ("2b90b9f5ceec907a1c18123530e92e794ad901a4", "8e451d5eb43c817b64ae7577fb7b9ae223db88a9"):
-        assert commit in git_req and commit in pyproject
+        assert commit in git_req
 
 
 def test_yes_alone_never_reads_local_env(monkeypatch):

@@ -2,7 +2,7 @@
 """Event lineup evaluation report: the spec section 8 pass criteria for one
 arm (default event-full) against the baseline arm (default own).
 
-Spec: docs/superpowers/specs/2026-11-10-event-lineup-design.md section 8.
+See docs/code-map.md.
 An arm is one or more scripts/event_relabel.py --out-dir run dirs: the first
 is the full 20-match run, later ones are qm8 repeats. Read from them:
 results.jsonl (unlabelled share, GT score on qm8, row sources) and, from the

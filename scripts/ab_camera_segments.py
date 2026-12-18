@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-MAIN = Path("/home/nick/AI/frc-vision-scorer")   # shared DB / uploads / replays
+MAIN = REPO  # run in the same checkout as the scorer
 sys.path.insert(0, str(MAIN))
 import scripts.ab_qm8 as ab  # noqa: E402
 from scripts.score_ground_truth import score_replay  # noqa: E402

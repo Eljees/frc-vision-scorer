@@ -56,6 +56,9 @@ def parser():
     )
     cli.add_argument("--version", action="version", version=VERSION)
     actions = cli.add_subparsers(dest="action")
+    from . import dev
+
+    dev.add_commands(actions.add_parser("dev", help="Prepare, run and compare reference matches"))
     for command, help_text in (
         ("desktop", "Request the desktop launcher explicitly"),
         ("web", "Serve the launcher on localhost without opening a window"),
@@ -188,6 +191,10 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     action = args.action or default_action()
+    if action == "dev":
+        from .dev import dispatch
+
+        return dispatch(args, argv if argv is not None else sys.argv[1:])
     if action == "profiles":
         for name, profile in PROFILES.items():
             print(f"{name:18} {profile.label}")

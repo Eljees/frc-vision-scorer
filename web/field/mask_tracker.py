@@ -53,7 +53,7 @@ MASK_BASE_BAND_FRAC = float(sam3_env("MASK_BASE_BAND_FRAC", "0.2"))
 # Hijack-cull knobs (detector-absence + stationary). A SAM object whose mask has
 # drifted onto a static field structure stays "visible" forever, so the existing
 # absence-based retirement never fires. These drive a second retirement trigger.
-# See docs/superpowers/specs/2026-06-08-sam2-mask-hijack-cull-design.md.
+# See docs/experiments.md.
 #
 # DEFAULT OFF — reverted 2026-06-10 after the qm24 gate FAILED. The qm72 gate
 # passed (trench culled ~12s vs ~80s, outcomes neutral), but on qm24 the cull

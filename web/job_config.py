@@ -119,6 +119,7 @@ class Knob:
     # name wins when both are given. Never listed by describe_knobs().
     aliases: tuple = ()
     env_aliases: tuple = ()
+    status: str = "Supported"  # guidance for contributors, independent of default value
 
 
 KNOBS = [
@@ -126,7 +127,7 @@ KNOBS = [
     Knob("tracking_backend", "TRACKING_BACKEND", str, "sam3",
          choices=("sam2", "sam3"), section="Tracking backend"),
     Knob("sam2_model_size", "SAM2_MODEL_SIZE", str, "small",
-         choices=("tiny", "small", "base_plus", "large"), section="Tracking backend"),
+         choices=("tiny", "small", "base_plus", "large"), status="Legacy", section="Tracking backend"),
     # Nov 6 2026 interim live-event defaults ("B3"): sam3_track_fps 5,
     # corner_track_stride 3, selective_mask_prop + selective_app_weight 0.3,
     # stream_analysis, team_reader jev + read_census + read_keep_evicted.
@@ -225,12 +226,12 @@ KNOBS = [
     # YOLO whiffs on entirely (heavy blur, dark bumpers). DEFAULT OFF
     # pending A/B.
     Knob("motion_seed_blobs", "MOTION_SEED_BLOBS_ENABLED", bool, False,
-         section="Seeding & re-seeding"),
+         status="Experimental", section="Seeding & re-seeding"),
     # Blob seeding is scoped to the first N seconds of the active period
     # (the auto-start sprint problem); match-long admission tripled roster
     # churn on qm11. 0 disables the scope (blobs whole match).
     Knob("motion_blob_window_s", "MOTION_BLOB_WINDOW_S", float, 6.0, min=0.0,
-         section="Seeding & re-seeding"),
+         status="Experimental", section="Seeding & re-seeding"),
     # Autonomous starting-zone seed priors: during the opening window, admit
     # sub-threshold bumper reads whose ground contact projects into a legal
     # starting band (within start_zone_depth_m of an alliance wall, full field
@@ -238,11 +239,11 @@ KNOBS = [
     # and rule-constrained at t=0, so grab them before they sprint (qm11 fast
     # robot never seeded). Reuses det_conf_floor. DEFAULT OFF pending A/B.
     Knob("start_zone_seed", "START_ZONE_SEED_ENABLED", bool, False,
-         section="Seeding & re-seeding"),
+         status="Experimental", section="Seeding & re-seeding"),
     Knob("start_zone_depth_m", "START_ZONE_DEPTH_M", float, 2.0,
-         min=0.5, max=8.0, section="Seeding & re-seeding"),
+         min=0.5, max=8.0, status="Experimental", section="Seeding & re-seeding"),
     Knob("start_zone_window_s", "START_ZONE_WINDOW_S", float, 6.0, min=0.0,
-         section="Seeding & re-seeding"),
+         status="Experimental", section="Seeding & re-seeding"),
     # Seed candidates adopt the union of the bumper-expanded box and the
     # overlapping whole-robot detection (bumper color kept). A blurred
     # bumper expands to a narrow sliver — a poor SAM prompt; the whole-robot
@@ -261,7 +262,7 @@ KNOBS = [
          section="Seeding & re-seeding",
          env_aliases=("SAM2_NEG_POINT_PROMPTS",)),
     Knob("sam2_vos_optimized", "SAM2_VOS_OPTIMIZED", bool, False,
-         section="Tracking backend"),
+         status="Legacy", section="Tracking backend"),
     # SAM3 chunked sessions: frames per GPU-resident window (~14 MB/frame).
     # Bigger = fewer identity-risky chunk boundaries; cap is VRAM, not speed.
     # Default lowered 400->200 for 24GB cards: 400 peaked the whole card and OOM'd
@@ -280,7 +281,7 @@ KNOBS = [
     # sam3_tracker.py; any earlier "multiplex" numbers measured the
     # fallback). Post-shim A/B: docs/default-on-ab-2026-07-20.md.
     Knob("sam3_multiplex", "SAM3_MULTIPLEX", bool, False,
-         section="Tracking backend"),
+         status="Experimental", section="Tracking backend"),
     # Base SAM3 only (ignored under sam3_multiplex): on the instance-prompt
     # propagation_partial path, upstream _prepare_backbone_feats runs the full
     # detector (DETR encoder/decoder/seg heads/NMS, ~33-38 ms/frame) and
@@ -323,7 +324,7 @@ KNOBS = [
     # log line when even 2 don't fit (a 24 GB card always does at chunk 200).
     # DEFAULT OFF until validated on the pod. See web/field/parallel_views.py.
     Knob("sam3_parallel_views", "SAM3_PARALLEL_VIEWS", bool, False,
-         section="Tracking backend"),
+         status="Legacy", section="Tracking backend"),
     # Separate interpreters for selective SAM3 views. Enables parallel views
     # on its own. The older thread-only mode remains available independently.
     Knob("sam3_view_processes", "SAM3_VIEW_PROCESSES", bool, False,
@@ -334,7 +335,7 @@ KNOBS = [
     # off). OFF = all views share the default stream: CPU-side overhead still
     # overlaps but kernels serialise — the fallback if streams misbehave.
     Knob("sam3_parallel_streams", "SAM3_PARALLEL_STREAMS", bool, True,
-         section="Tracking backend"),
+         status="Legacy", section="Tracking backend"),
     # Selective SAM3 mask propagation (arXiv 2606.13033 re-implementation):
     # skip full-frame mask propagation for a tracked object while its match is
     # comfortably inside selective_margin_entry (in 1 - expanded-IoU cost
@@ -344,7 +345,7 @@ KNOBS = [
     # selective_window_max_frames. Margin/gap/streak values are the paper's
     # defaults and are A/B-tunable. selective_margin_exit doubles as the seed
     # margin and selective_min_streak doubles as SEED/EXIT_CONSECUTIVE.
-    # DEFAULT OFF pending qm8-qm12 A/B.
+    # The launcher uses selective propagation at all three preset rates.
     Knob("selective_mask_prop", "SELECTIVE_MASK_PROP", bool, True,
          section="Tracking backend"),
     Knob("selective_margin_entry", "SELECTIVE_MARGIN_ENTRY", float, 0.05,
@@ -376,9 +377,9 @@ KNOBS = [
     # expires. Default OFF -> byte-identical to today; A/B'd via the "blue-gap"
     # profile in scripts/ab_qm8.py.
     Knob("selective_kill_coast", "SELECTIVE_KILL_COAST", bool, False,
-         section="Tracking backend"),
+         status="Deprecated", section="Tracking backend"),
     Knob("selective_kill_coast_frames", "SELECTIVE_KILL_COAST_FRAMES", int, 24,
-         min=1, max=240, section="Tracking backend"),
+         min=1, max=240, status="Deprecated", section="Tracking backend"),
     # Cross-episode SAM-frame budget for selective mode: caps total SAM
     # propagation frames across a view's episodes at sam_budget_frac * n_frames.
     # Motivated by the qm11 A/B (web/logs/20260719_222247_ec06450f*.log): the
@@ -391,7 +392,7 @@ KNOBS = [
          min=0.1, max=10.0, section="Tracking backend"),
     # DINOv3 appearance term in the selective TBD tracker's assignment cost
     # (blue-gap fix #3, docs/selective-mask-prop-blue-gap.md; spec in
-    # docs/superpowers/specs/2026-07-20-selective-appearance-term-design.md).
+    # docs/SAM3.md).
     # Same-color pairs gain app_weight * (1 - cosine(track EMA, det emb)) so
     # same-alliance robots separate by appearance where motion+IoU cannot.
     # 0.0 = OFF (exact no-op). Track gallery EMA refreshes only on confident
@@ -401,8 +402,7 @@ KNOBS = [
     Knob("selective_app_ema", "SELECTIVE_APP_EMA", float, 0.9,
          min=0.0, max=1.0, section="Tracking backend"),
     # Starvation-triggered windows (blue-gap v2 fix #1,
-    # docs/selective-mask-prop-blue-gap.md; spec docs/superpowers/specs/
-    # 2026-07-21-selective-starvation-windows-design.md). Margin/gap/witness
+    # docs/selective-mask-prop-blue-gap.md; docs/SAM3.md). Margin/gap/witness
     # all fire on AMBIGUITY; disappearance is not a trigger class, so a robot
     # that vanishes from the detector (3181 parks behind the hub at t=37s,
     # sliver only -- YOLO never re-fires) just ends its TBD stream and
@@ -415,11 +415,11 @@ KNOBS = [
     # selective_sam_budget_frac budget is the cost governor). DEFAULT OFF ->
     # byte-identical no-op.
     Knob("selective_starve_windows", "SELECTIVE_STARVE_WINDOWS", bool, False,
-         section="Tracking backend"),
+         status="Experimental", section="Tracking backend"),
     Knob("selective_starve_trigger", "SELECTIVE_STARVE_TRIGGER", int, 7,
-         min=1, section="Tracking backend"),
+         min=1, status="Experimental", section="Tracking backend"),
     Knob("selective_starve_max_frames", "SELECTIVE_STARVE_MAX_FRAMES", int, 0,
-         min=0, section="Tracking backend"),
+         min=0, status="Experimental", section="Tracking backend"),
     # Starve-trigger junk gate: a starve candidate must have been OBSERVED in
     # at least this many frames (count, not lifetime span -- flickery junk
     # stretches span with few actual observations). Transient YOLO
@@ -429,7 +429,7 @@ KNOBS = [
     # disappearing robot has hundreds of observations first (3181: ~37s
     # tracked before parking). 0 disables the gate (v1 behavior).
     Knob("selective_starve_min_obs", "SELECTIVE_STARVE_MIN_OBS", int, 30,
-         min=0, section="Tracking backend"),
+         min=0, status="Experimental", section="Tracking backend"),
     # Segmented episode propagation (docs/sam3-per-frame-profile-2026-11-06.md
     # lever 1, selective half). A selective episode is ONE SAM session that
     # propagates every window's oid until ALL its windows close; on main that
@@ -457,11 +457,11 @@ KNOBS = [
     # same), hence its own knob. SAM3 base model only. DEFAULT OFF pending
     # live A/B.
     Knob("selective_lazy_seed", "SELECTIVE_LAZY_SEED", bool, False,
-         section="Tracking backend"),
+         status="Experimental", section="Tracking backend"),
     # torch.compile for SAM3 mask propagation. First run pays inductor
     # compile warm-up (cached on disk thereafter); A/B knob for the
     # propagation stage that dominates tracking wall time.
-    Knob("sam3_compile", "SAM3_COMPILE", bool, False, section="Tracking backend"),
+    Knob("sam3_compile", "SAM3_COMPILE", bool, False, status="Experimental", section="Tracking backend"),
     # Corner-cam decimation: track corner views at track_fps/stride. SAM
     # propagation cost scales with frames/view (export resolution is NOT a
     # lever — the model resizes everything to a fixed square). The June qm24
@@ -504,20 +504,20 @@ KNOBS = [
          section="Tracking backend"),
     # Bounded JPEG export and background building during SAM propagation.
     Knob("parallel_video_io", "PARALLEL_VIDEO_IO", bool, False,
-         section="Tracking backend"),
+         status="Experimental", section="Tracking backend"),
     Knob("cull_hijack_enabled", "CULL_HIJACK_ENABLED", bool, False,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # Scope the absence-based cull to the main view: mid-field equipment is
     # fully visible to main-view YOLO (absence there is strong evidence),
     # while corner views are where qm24's false culls killed real robots
     # parked in detector blind spots. Only meaningful with cull_hijack_enabled.
     Knob("cull_main_view_only", "CULL_MAIN_VIEW_ONLY", bool, True,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # Person-overlap veto: cull a stationary mask that spends consecutive
     # boundaries mostly inside a person detection — a positive hijack signal,
     # independent of the absence cull (qm11: R3 spent all of auto on a ref).
     Knob("person_veto_enabled", "SAM3_PERSON_VETO_ENABLED", bool, False,
-         section="Track hygiene",
+         status="Experimental", section="Track hygiene",
          env_aliases=("SAM2_PERSON_VETO_ENABLED",)),
     # Zone-blind corroboration: detections whose ground contact lies inside a
     # static-structure zone (UNinflated rects) never count as mask
@@ -526,7 +526,7 @@ KNOBS = [
     # absence cull can fire. Robots can't park inside an equipment footprint,
     # so blinding corroboration there is safe. Pair with cull_hijack_enabled.
     Knob("zone_blind_corroboration", "ZONE_BLIND_CORROB", bool, False,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # Corroboration confidence floor (seed/corroborate threshold split): at
     # re-prompt boundaries the bumper detector runs down to this floor, and
     # detections in [corrob_conf_floor, seed conf) that the motion/zone
@@ -539,7 +539,7 @@ KNOBS = [
     # No benefit shown; kept default-off for a future match where roster
     # contention actually turns on a weak detection.
     Knob("corrob_conf_floor", "CORROB_CONF_FLOOR", float, 0.0, min=0.0, max=1.0,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # Zone-blind VOTING (identity layer): a VLM read taken while the track's
     # field position is inside a raw static zone is printed equipment text
     # (2026cur OVERFLOW crate reads "1477" at digit_prob 1.0), never a
@@ -557,9 +557,9 @@ KNOBS = [
     # crop-time fused position (re-bound between crop and vote). DEFAULT OFF
     # pending A/B.
     Knob("vote_ray_gate", "VOTE_RAY_GATE_ENABLED", bool, False,
-         section="Identity & votes"),
+         status="Experimental", section="Identity & votes"),
     Knob("vote_ray_cross_m", "VOTE_RAY_CROSS_M", float, 1.5, min=0.1,
-         section="Identity & votes"),
+         status="Experimental", section="Identity & votes"),
     Knob("vote_stale_max_m", "VOTE_STALE_MAX_M", float, 2.0, min=0.1,
          section="Identity & votes"),
     # Weight VLM team votes by the SAM tracker's per-object confidence in the
@@ -573,9 +573,9 @@ KNOBS = [
     # Needs a team-label-accuracy metric (our team per robot vs roster) to
     # judge; revisit then.
     Knob("vote_prob_weight", "VLM_VOTE_PROB_WEIGHT", bool, False,
-         section="Identity & votes"),
+         status="Experimental", section="Identity & votes"),
     Knob("reanchor_enabled", "SAM3_REANCHOR_ENABLED", bool, False,
-         section="Track hygiene",
+         status="Experimental", section="Track hygiene",
          env_aliases=("SAM2_REANCHOR_ENABLED",)),
     # Evidence-ranked roster: re-prompt a dark object claimed by a fresh
     # detection in place, and let weak-evidence roster members (dark or
@@ -631,7 +631,7 @@ KNOBS = [
     # Unconditional largest-component regressed qm10/qm12 by dropping those
     # halves. DEFAULT OFF pending re-validation.
     Knob("mask_leak_cleanup", "SAM3_MASK_LEAK_CLEANUP", bool, False,
-         section="Track hygiene",
+         status="Experimental", section="Track hygiene",
          env_aliases=("SAM2_MASK_LEAK_CLEANUP",)),
     # Derive a robot's field position from the centroid of its SAM mask's
     # carpet-contact band instead of the tracked box bottom-center. An extended
@@ -640,7 +640,7 @@ KNOBS = [
     # Falls back to the box bottom-center when no mask is available.
     # DEFAULT OFF (byte-identical default path) pending A/B.
     Knob("mask_footprint_pos", "MASK_FOOTPRINT_POS", bool, False,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # Ground-centre offset (m): a robot's lowest image point (box bottom-centre
     # OR mask footprint) is its NEAR bumper edge as seen from an elevated
     # camera, so every projected robot position lands ~half a robot too close
@@ -671,13 +671,13 @@ KNOBS = [
     # absence cull can't catch them — geometry is the only clean signal.
     # Independent of cull_hijack_enabled. DEFAULT OFF pending A/B.
     Knob("size_prior_cull", "SIZE_PRIOR_CULL_ENABLED", bool, False,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     Knob("size_prior_hi", "SIZE_PRIOR_HI", float, 3.0, min=1.0,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     Knob("size_prior_lo", "SIZE_PRIOR_LO", float, 0.25, min=0.0, max=1.0,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     Knob("size_prior_boundaries", "SIZE_PRIOR_BOUNDARIES", int, 3, min=1,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # tracker_prob gates (SAM3 only — SAM2 emits no per-object confidence, so
     # both stay inert there). cull_low_prob_max requires LOW mean tracker
     # confidence before the absence cull may fire — the positive
@@ -690,10 +690,10 @@ KNOBS = [
     # qm8/9/10 auto + qm11 full — tiny mixed deltas with small coverage
     # regressions (qm8 2724 41->37, qm9 1024 81->72), no net benefit. Kept off.
     Knob("cull_low_prob_max", "SAM3_CULL_LOW_PROB_MAX", float, 0.0, min=0.0, max=1.0,
-         section="Track hygiene",
+         status="Experimental", section="Track hygiene",
          env_aliases=("SAM2_CULL_LOW_PROB_MAX",)),
     Knob("evict_prob_immune", "SAM3_EVICT_PROB_IMMUNE", float, 0.0, min=0.0, max=1.0,
-         section="Track hygiene",
+         status="Deprecated", section="Track hygiene",
          env_aliases=("SAM2_EVICT_PROB_IMMUNE",)),
     # Per-boundary detection archive (pure telemetry, no behavior change):
     # every re-prompt boundary's detections, all views, full-res view coords,
@@ -712,9 +712,9 @@ KNOBS = [
     # VLM scheduler (_schedule_vlm_pass). Extend its scope to teleop reads and
     # evaluate with a label-accuracy metric before enabling.
     Knob("det_gated_vlm_reads", "DET_GATED_VLM_READS", bool, False,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     Knob("det_gate_max_age_s", "DET_GATE_MAX_AGE_S", float, 4.0, min=0.5, max=30.0,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # Hard-negative mining: post-job, decode the frames named by cull/reject
     # diagnostics (size-prior, person-overlap, static-structure,
     # implausible-seed-box) and export HardNegativeLogger artifacts for
@@ -759,7 +759,7 @@ KNOBS = [
     # qm11 R1 fills avg 2.9 m off). Re-A/B after adding a max-gap cap on
     # insertion (short-gap fills measured excellent: 0.14-0.32 m).
     Knob("rts_smooth", "RTS_SMOOTH", bool, False,
-         section="Track hygiene"),
+         status="Experimental", section="Track hygiene"),
     # --- identity / VLM ---
     # "clef": Cloudflare Workers AI decision models (web/clef_reader.py) —
     # a closed-set choice over the full 6-team roster + none/other escapes.
@@ -778,7 +778,7 @@ KNOBS = [
     # only acts inside explicitly mapped equipment zones (2026cur had none).
     # DEFAULT OFF pending A/B (observe-only via diagnostics until then).
     Knob("surface_gate", "VLM_SURFACE_GATE", bool, False,
-         section="Identity & votes"),
+         status="Experimental", section="Identity & votes"),
     # VLM equipment adjudication (observe-only): a track static for
     # adjudicate_static_sec gets its whole-robot crop sent to the reader
     # with an "is this a robot / equipment / person?" prompt. Verdicts and
@@ -788,18 +788,18 @@ KNOBS = [
     # hijacks are YOLO-corroborated, so detector-based culls can't win
     # (see size_prior_cull / cull_hijack_enabled notes above).
     Knob("equipment_adjudicate", "VLM_EQUIPMENT_ADJUDICATE", bool, False,
-         section="VLM reader"),
+         status="Experimental", section="VLM reader"),
     Knob("adjudicate_static_sec", "VLM_ADJUDICATE_STATIC_SEC", float, 6.0, min=1.0,
-         section="VLM reader"),
+         status="Experimental", section="VLM reader"),
     Knob("adjudicate_static_move_m", "VLM_ADJUDICATE_STATIC_MOVE_M", float, 0.5, min=0.0,
-         section="VLM reader"),
+         status="Experimental", section="VLM reader"),
     Knob("adjudicate_cooldown_sec", "VLM_ADJUDICATE_COOLDOWN_SEC", float, 10.0, min=1.0,
-         section="VLM reader"),
+         status="Experimental", section="VLM reader"),
     # Phase-exclusive vLLM: stop the server during tracking (its ~11GB pool
     # plus SAM3's ~11GB peak OOMs the 24GB card; it is idle in that phase
     # anyway), start it for the analysis loop's reads, stop it after the job.
     Knob("vllm_phase_exclusive", "VLLM_PHASE_EXCLUSIVE", bool, True,
-         section="VLM reader"),
+         status="Legacy", section="VLM reader"),
     # Phase-exclusive local Gemma 4 FRC Judge (web/judge_lifecycle.py): only
     # acts when JEV_URL targets localhost (127.0.0.1 / localhost). On 24 GB
     # cards (local 3090, RunPod/Vast t24) stops the bf16 judge (~14.8 GiB)
@@ -818,7 +818,7 @@ KNOBS = [
     # uncached model from the HF hub on first serve, so "needs download" models
     # are selectable (the first run just pays the download).
     Knob("vlm_model", "VLM_MODEL", str, vlm_models.DEFAULT_KEY,
-         choices=vlm_models.model_keys(), section="VLM reader"),
+         choices=vlm_models.model_keys(), status="Legacy", section="VLM reader"),
     # Which Workers AI decision model serves team_reader="clef" reads.
     # clef-flash ($0.038/M input tokens) tied local Qwen3-VL-8B on the
     # 200-crop bench (68 vs 69/90 legible, 0 wrong); clef ($0.24/M) and
@@ -851,7 +851,7 @@ KNOBS = [
     # 2% FP. A "same_robot" question rides along; below
     # clef_mf_same_robot_min the read is discarded as tracklet_inconsistent
     # (a hijack alarm). DEFAULT OFF pending a full-match A/B.
-    Knob("clef_multiframe", "CLEF_MULTIFRAME", bool, False, section="VLM reader"),
+    Knob("clef_multiframe", "CLEF_MULTIFRAME", bool, False, status="Experimental", section="VLM reader"),
     Knob("clef_mf_frames", "CLEF_MF_FRAMES", int, 4,
          min=2, max=clef_reader.CLEF_MAX_IMAGES, section="VLM reader"),
     Knob("clef_mf_window_s", "CLEF_MF_WINDOW_S", float, 3.0, min=0.5, max=10.0,
@@ -944,11 +944,11 @@ KNOBS = [
     # lambda 3.0 > the heaviest single read (2.5): one stray read never
     # flips a segment. DEFAULT OFF pending a live full-match run.
     Knob("identity_swap_resolve", "IDENTITY_SWAP_RESOLVE", bool, False,
-         section="Identity & votes"),
+         status="Experimental", section="Identity & votes"),
     Knob("identity_swap_lambda", "IDENTITY_SWAP_LAMBDA", float, 3.0,
-         min=0.5, max=100.0, section="Identity & votes"),
+         min=0.5, max=100.0, status="Experimental", section="Identity & votes"),
     Knob("identity_swap_prox_m", "IDENTITY_SWAP_PROX_M", float, 1.5,
-         min=0.3, max=5.0, section="Identity & votes"),
+         min=0.3, max=5.0, status="Experimental", section="Identity & votes"),
     # Segment-level slot labels (web/field/identity_segments.py; requires
     # global_identity_resolve): a slot changes physical robot ~17x per
     # alliance per match, only at tracker discontinuities (expiry+reseed,
@@ -983,8 +983,8 @@ KNOBS = [
     Knob("bumper_deinterlace", "BUMPER_DEINTERLACE", bool, True, section="VLM reader"),
     # Window labels: finalize-stage relabel of the replay from Jev reads on
     # short track windows (digit pass, then a lineup pass on unread windows;
-    # one team per frame; unread windows stay unlabelled). Spec:
-    # docs/superpowers/specs/2026-11-09-jev-window-labels-design.md. qm8 GT,
+    # one team per frame; unread windows stay unlabelled). See docs/code-map.md.
+    # qm8 GT,
     # replay a0bbc991, offline: right 37% -> 46%, wrong 9% -> 2%, misID 69 s
     # -> 17 s at lineup 0.8. Adds ~2-4 min and ~$0.26 of Jev calls per match.
     # Live qm8 A/B: misID 40-68 s -> 12-20 s. DEFAULT ON since Nov 11 (Nick),
@@ -1001,7 +1001,7 @@ KNOBS = [
     # +0.94 pts higher right% across the 4 hand-GT matches. Off by default
     # (6-row mixed cards at p>=0.90 give +1.84 pts right% and 2.25s cross misID).
     Knob("window_labels_alliance_rows", "WINDOW_LABELS_ALLIANCE_ROWS", bool, False,
-         section="Identity & votes"),
+         status="Experimental", section="Identity & votes"),
     # Deinterlace window-label tiles: a native-resolution tile crop that combs
     # is ECC-merged from its two fields (web/bumper_register.deinterlace_crop)
     # before the resize, so the Jev digit reads see whole robots. Progressive
@@ -1152,16 +1152,16 @@ KNOBS = [
     # the gap). DEFAULT OFF pending the A/B (off = old behaviour: a moved corner
     # is dropped for the whole match).
     Knob("camera_segments", "CAMERA_SEGMENTS", bool, False,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     Knob("camera_segments_move_px", "CAMERA_SEGMENTS_MOVE_PX", float, 8.0, min=1.0,
-         max=200.0, section="Fusion & field position"),
+         max=200.0, status="Experimental", section="Fusion & field position"),
     Knob("camera_segments_min_segment_s", "CAMERA_SEGMENTS_MIN_SEGMENT_S", float, 4.0,
-         min=0.5, max=120.0, section="Fusion & field position"),
+         min=0.5, max=120.0, status="Experimental", section="Fusion & field position"),
     # A gap whose moves all measured <= this many crop px (settled, not a broadcast
     # re-tile) is bridged: split between the neighbouring slices instead of cut
     # (a slow creep keeps its camera; a knock with blur is still cut). 0 = never.
     Knob("camera_segments_bridge_px", "CAMERA_SEGMENTS_BRIDGE_PX", float, 24.0,
-         min=0.0, max=500.0, section="Fusion & field position"),
+         min=0.0, max=500.0, status="Experimental", section="Fusion & field position"),
     # A moved corner segment first tries a registration transfer
     # (web/field/calib_transfer.py): the previous steady segment's calibration carried
     # onto the new framing as a rotation/zoom about the same camera centre, measured
@@ -1169,8 +1169,8 @@ KNOBS = [
     # but can be ~1 m off at the far end (Manta sim: far-half median 0.83 m -> 0.13 m).
     # Falls back to the re-solve chain when the fit / tags / pose do not hold.
     Knob("camera_segments_transfer", "CAMERA_SEGMENTS_TRANSFER", bool, True,
-         section="Fusion & field position"),
-    # Event lineup store (docs/superpowers/specs/2026-11-10-event-lineup-design.md):
+         status="Experimental", section="Fusion & field position"),
+    # Event lineup store (docs/code-map.md):
     # window_labels' lineup card borrows rows, for teams this match did not
     # read at p >= 0.85 twice, from the anchors earlier matches of the event
     # stored (frc_scorer.db event_anchors, namespace "live", tiles under
@@ -1178,7 +1178,7 @@ KNOBS = [
     # its labels are applied. Needs window_labels (alone it does nothing and
     # logs once). Adds the colour bar and the colour sentence to the card.
     # DEFAULT OFF pending the offline evaluation (spec section 8).
-    Knob("event_lineup", "EVENT_LINEUP", bool, False, section="Identity & votes"),
+    Knob("event_lineup", "EVENT_LINEUP", bool, False, status="Experimental", section="Identity & votes"),
     # Robot appearance embedder (re-ID relink, identity veto, gallery, the
     # selective TBD appearance term). "dinov3" = web/embedder.py RobotEmbedder
     # (frozen DINOv3-S CLS 384-d, 8% inset crop, ROBOT_EMBEDDER_MODEL env
@@ -1256,7 +1256,7 @@ KNOBS = [
     # 2026cur qm8 GT right 60->62%, wrong 2->2%, misID 12.5->14.0 s; 2025hop
     # qm2 flat, qm4 robots/frame 4.58->4.32, named time 68->62%.
     Knob("fused_per_cam_relink", "FUSED_PER_CAM_RELINK", bool, False,
-         section="Identity & votes"),
+         status="Deprecated", section="Identity & votes"),
     # --- cross-camera fusion ---
     # Ray-aware cross-camera merge gate: corner cameras sit near carpet level,
     # so their range estimate is nearly meaningless (measured 1.1-3.8 m off on
@@ -1350,7 +1350,7 @@ KNOBS = [
     # over recent frames. Targets the bump/depot mask-hijack after a robot
     # drives behind the hub (qm10 blue side). DEFAULT OFF pending A/B.
     Knob("occlusion_rebind_guard", "OCCLUSION_REBIND_GUARD", bool, False,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     # Kinematic plausibility gate: hard-reject a tracker association that
     # implies a robot speed beyond the physical cap (FRC robots sustain
     # <= ~5.5-6 m/s) — a track "moving" several meters in one frame got
@@ -1358,9 +1358,9 @@ KNOBS = [
     # existing r_scale downweighting of fast measurements. DEFAULT OFF
     # pending A/B. See tracker.py FieldTracker._kin_violates.
     Knob("kin_gate", "KIN_GATE_ENABLED", bool, False,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     Knob("kin_max_speed_mps", "KIN_MAX_SPEED_MPS", float, 6.5, min=1.0,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     # Occlusion exit portals: when a slot goes into coast behind a hub prism,
     # predict where its velocity carries it out of the hub shadow and let the
     # tracker re-acquire a detection near that exit even outside the plain
@@ -1369,7 +1369,7 @@ KNOBS = [
     # Portal radius grows with coast uncertainty; teleport-through-hub paths
     # are logged only. DEFAULT OFF pending A/B. See web/field/occlusion_portal.py.
     Knob("occlusion_portal", "OCCLUSION_PORTAL_ENABLED", bool, False,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     # --- field-tracker re-acquisition (slot robot changes) ---
     # Replay-A/B'd with scripts/replay_field_tracker.py on TRACKER_TRACE dumps.
     # assign_partial_fix: the slot<->detection search summed raw costs, so when
@@ -1397,7 +1397,7 @@ KNOBS = [
     # and a slot that expired < reseed_hold_s ago is not reseeded by a
     # detection beyond its physical reach (the 12 m expire->reseed teleports).
     Knob("reseed_identity", "RESEED_IDENTITY", bool, False,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     # corner_dup_suppress: a corner-only detection within corner_dup_radius_m
     # of a main-backed same-alliance detection whose fused cluster lacks that
     # corner camera is that robot's unfused corner view (e.g. corner_right's
@@ -1463,11 +1463,11 @@ KNOBS = [
     # prefilter (1.0 m / 50 updates at 5 fps): GT coverage 75.6 -> 80.5%, no
     # robot worse, 96% of dropped obs on no robot. DEFAULT OFF pending live A/B.
     Knob("colourless_stationary_gate", "COLOURLESS_STATIONARY_GATE", bool, False,
-         section="Fusion & field position"),
+         status="Experimental", section="Fusion & field position"),
     Knob("colourless_stationary_s", "COLOURLESS_STATIONARY_S", float, 10.0,
-         min=1.0, max=60.0, section="Fusion & field position"),
+         min=1.0, max=60.0, status="Experimental", section="Fusion & field position"),
     Knob("colourless_stationary_span_m", "COLOURLESS_STATIONARY_SPAN_M", float,
-         1.0, min=0.1, max=5.0, section="Fusion & field position"),
+         1.0, min=0.1, max=5.0, status="Experimental", section="Fusion & field position"),
     # blind_zone_coast: at tracking start, compute the field cells NO camera
     # can usefully see from the calibrations (web/field/blind_zone.py: robot
     # ground point inside the view inset by blind_zone_margin_px (and, with
@@ -1574,8 +1574,7 @@ KNOBS = [
     # real field. Off by default (it's a visual-check pass, not a scoring change).
     Knob("field_wireframe_overlay", "FIELD_WIREFRAME_OVERLAY", bool, False,
          section="Streaming & output"),
-    # HUD video rendered after finalize (docs/superpowers/specs/
-    # 2026-11-10-hud-post-render-design.md): the job records a draw list instead
+    # HUD video rendered after finalize (docs/code-map.md): the job records a draw list instead
     # of encoding hud.mp4 live, and a render subprocess burns the FINAL labels
     # into the video once the replay is saved. The live preview is unchanged.
     # DEFAULT ON since Nov 11 with window_labels, so replay videos show the
@@ -1583,7 +1582,7 @@ KNOBS = [
     Knob("hud_post_render", "HUD_POST_RENDER", bool, True,
          section="Streaming & output"),
     # Hybrid floor-fuel density + cluster + individual piece tracking (2026 REBUILT,
-    # docs/superpowers/specs/2026-11-28-floor-fuel-tracking-design.md). Writes
+    # docs/code-map.md). Writes
     # floor_fuel.json.gz alongside meta.json and overlays the hybrid heatmap +
     # tracked pieces on the Radar map (live and post-rendered HUD). Active on
     # calibrated 2026 jobs only; FLOOR_FUEL_TRACK=0 to disable.
@@ -1597,7 +1596,7 @@ KNOBS = [
     # shots/passes are untouched). Default OFF until checked against ground
     # truth. FLOOR_FUEL_YOLO_RECT=1 to enable.
     Knob("floor_fuel_yolo_rect", "FLOOR_FUEL_YOLO_RECT", bool, False,
-         section="Streaming & output"),
+         status="Experimental", section="Streaming & output"),
     # Robot-height sidecar (data/robot_height/{event}/{match}.json) written at
     # finalize from the replay's own draw log (tight whole-robot tracker boxes)
     # for the archetype metric's image height (web/scouting/robot_height.py).
@@ -1632,7 +1631,7 @@ KNOBS = [
     # box top is above that stream's lowest point can't be its shooter
     # (AirborneTrackerConfig.stream_floor). AIRBORNE_STREAM_FLOOR=1 to enable.
     Knob("airborne_stream_floor", "AIRBORNE_STREAM_FLOOR", bool, False,
-         section="Streaming & output"),
+         status="Experimental", section="Streaming & output"),
     # Pass gate: a 60 Hz "passing" ball (robot outside its own alliance zone)
     # must also fly: robust image parabola with gravity-like curvature, a 3-D
     # arc launched from that robot at >= 3 m/s (>= 2 m/s upward) that lands in
@@ -1650,7 +1649,7 @@ KNOBS = [
     # backward trace may meet its column up to the hub top edge, +0.25 cost)
     # (AirborneTrackerConfig.hidden_shooter). AIRBORNE_HIDDEN_SHOOTER=1 to enable.
     Knob("airborne_hidden_shooter", "AIRBORNE_HIDDEN_SHOOTER", bool, False,
-         section="Streaming & output"),
+         status="Experimental", section="Streaming & output"),
     # Zone visitor rule: a robot standing in the OPPONENT's alliance zone (a
     # defender) is only the origin of balls that leave that zone. A ball the
     # backward trace gives it that flies at the zone's HUB and not on past it
@@ -1776,6 +1775,7 @@ def describe_knobs() -> list[dict]:
             "env": knob.env,
             "type": knob.type.__name__,
             "section": knob.section,
+            "status": knob.status,
             "default": knob.default,
             "choices": list(knob.choices) if knob.choices else None,
             "min": knob.min,

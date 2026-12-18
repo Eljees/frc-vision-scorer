@@ -7,8 +7,8 @@ import scripts.ab_qm8 as ab
 
 def test_profile_arms():
     arms = dict(ab.PROFILES["window-labels"])
-    assert arms["off"] == {}
-    assert arms["wl_08"] == {"window_labels": True}
+    assert arms["off"] == {"window_labels": False}
+    assert arms["wl_08"] == {"window_labels": True, "window_labels_lineup_min_p": 0.8}
     assert arms["wl_065"] == {"window_labels": True, "window_labels_lineup_min_p": 0.65}
 
 
@@ -54,8 +54,8 @@ def test_wait_gives_up_after_the_timeout(tmp_path, monkeypatch):
 
 def test_deinterlace_profile_arms():
     arms = dict(ab.PROFILES["wl-deinterlace"])
-    assert arms == {"wl_08": {"window_labels": True},
-                    "wl_08_di": {"window_labels": True, "window_labels_deinterlace": True}}
+    assert arms == {"plain": {"window_labels": True, "window_labels_deinterlace": False},
+                    "deinterlace": {"window_labels": True, "window_labels_deinterlace": True}}
 
 
 def test_fill_profile_arms():
@@ -84,3 +84,12 @@ def test_student_reader_profile_arms():
     assert arms["wl_08_s1only"]["window_labels_reader"] == "student_only"
     for cfg in arms.values():
         JobConfig(cfg)                                   # every arm is a valid config
+
+
+def test_maintained_profiles_resolve_to_distinct_settings():
+    from web.job_config import JobConfig, KNOBS, normalize_overrides
+
+    defaults = {k.name: k.default for k in KNOBS}
+    for name, arms in ab.PROFILES.items():
+        resolved = [JobConfig(defaults | normalize_overrides(cfg)).to_dict() for _, cfg in arms]
+        assert len({json.dumps(cfg, sort_keys=True) for cfg in resolved}) == len(arms), name

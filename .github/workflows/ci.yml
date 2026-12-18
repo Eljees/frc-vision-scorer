@@ -20,11 +20,15 @@ jobs:
           persist-credentials: false
           lfs: false
           sparse-checkout: |
+            .agents/skills
+            .claude/skills
             benchmarks
+            data/eval/ground_truth
             data/field
             deploy
-            docs/blog/img
+            docs
             launcher
+            scripts
             tests
             web
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -43,7 +47,9 @@ jobs:
           PARALLAX_GPU_ACCESS=rocm docker compose config --quiet
           PARALLAX_GPU_ACCESS=rocm-kfd docker compose config --quiet
           ./parallax --version
+      - name: Check agent skills and settings reference
+        run: python -S -m scripts.contributor_docs --check
       - name: Test tracking, identity, scoring and launcher contracts
         run: bash tests/cpu.sh
       - name: Validate hardware reports and comparison table
-        run: python -m benchmarks --check
+        run: python -S -m benchmarks --check

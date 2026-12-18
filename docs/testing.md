@@ -8,6 +8,7 @@
 | Tracking with scripted predictions | An occluded track changes teams or a spurious detection teleports it |
 | Identity and window labels | A bad reader response assigns the next team's number to the wrong robot |
 | Ground-truth scoring | A change in alignment or interpolation silently changes the accuracy metric |
+| Contributor workflow | A stale skill copy, incorrect settings reference, identical A/B arms or a failed reader counted as a successful comparison |
 | Launcher and deployment | Unsafe concurrency, keys in process arguments, inconsistent CLI and browser settings, or overwriting a modified checkout |
 | Desktop and web UI in headless Chromium | Incorrect preset timings, missing comparison data, a broken issue link or installing after canceling |
 | Release and community data | A malformed version, invalid timing, unexpected report field, or stale comparison table |
@@ -21,6 +22,7 @@ source .venv-ci/bin/activate
 python -m playwright install --only-shell chromium
 bash tests/cpu.sh
 python -m benchmarks --check
+python -m scripts.contributor_docs --check
 node --check launcher/launcher.js
 PARALLAX_GPU_ACCESS=toolkit docker compose config --quiet
 PARALLAX_GPU_ACCESS=host docker compose config --quiet
@@ -37,6 +39,8 @@ The [test selection](../tests/cpu.sh) excludes one constructor integration test 
 Run `.venv/bin/python -m pytest tests/test_app_startup.py` with the full dependencies. On a fresh A40 and A100, the first frame export and tracking workers could race while importing Torchvision, causing a fallback to Kalman. This test starts a clean interpreter and checks that Torchvision operators are available before any job begins.
 
 ## Checks that need hardware
+
+The [development guide](development.md) walks through a real match and a scored comparison.
 
 1. Run `./parallax doctor --models` with the chosen runtime. It exercises accelerator arithmetic, torchvision, SAM 3, the bumper detector, PARSeq and the local judge when selected.
 2. Use [the preset benchmark](../benchmarks/README.md) to compare one camera across machines. Check peak memory and the individual timings.

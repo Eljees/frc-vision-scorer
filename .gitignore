@@ -107,8 +107,20 @@ data/test_footage/
 
 # Local AI-assistant tooling / session state (not shared)
 .antigravitycli/
-.claude/
-.agents/
+**/.claude/*
+**/.agents/*
+!/.claude/skills/
+!/.agents/skills/
+/.claude/skills/*
+/.agents/skills/*
+!/.claude/skills/parallax-*/
+!/.agents/skills/parallax-*/
+/.claude/skills/parallax-*/*
+/.agents/skills/parallax-*/*
+!/.claude/skills/parallax-*/SKILL.md
+!/.agents/skills/parallax-*/SKILL.md
+/.parallax-dev/
+/.venv-ci/
 .codex/
 docs/superpowers/
 log.md

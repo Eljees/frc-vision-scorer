@@ -1,4 +1,4 @@
-"""Event lineup (docs/superpowers/specs/2026-11-10-event-lineup-design.md) in
+"""Event lineup (docs/code-map.md) in
 the window-label stage: knob-off golden snapshot, store_anchors, borrowed
 rows, elimination anchors, cards, anchors out, and the digit-call cache.
 Fakes only: no network, no video, no GPU."""

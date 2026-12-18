@@ -1,58 +1,17 @@
-# SAM 3.1 Tracking Backend
+# SAM 3 tracking
 
-SAM 3.1 is available as an experimental alternative to the default SAM 2.1
-tracker. The rest of the field-tracking pipeline is shared between backends.
+Parallax defaults to **base SAM 3**, selective mask propagation and 10 fps in Balanced. The optional SAM 3.1 multiplex builder uses different weights. SAM 2 is a legacy backend.
 
 ## Setup
 
-1. Request access to `facebook/sam3.1` on Hugging Face.
-2. Authenticate on the inference host with `hf auth login`.
-3. Install the optional dependency set:
-
-   ```bash
-   pip install -e '.[sam3]'
-   ```
-
-The SAM3 package requires NumPy `<2`, so this install may downgrade an existing
-NumPy 2.x environment. A separate deployment environment is recommended while
-the backend remains experimental.
-
-## Run
-
-Select **SAM 3.1** in the web upload form, or set it as the process default:
+Use the [launcher installation](installation.md). Request access to [facebook/sam3](https://huggingface.co/facebook/sam3) and set the Hugging Face read token in the launcher. The base loader needs the config and checkpoint in the active runtime. An explicit `SAM3_CHECKPOINT` must point to a matching base checkpoint inside that runtime. Git LFS supplies the project detectors and reader weights separately.
 
 ```bash
-TRACKING_BACKEND=sam3 python web/app.py
+./parallax doctor --models
+./parallax benchmark --presets --export my-gpu.json
 ```
 
-The checkpoint downloads from Hugging Face on first use. To use a pre-downloaded
-checkpoint instead:
-
-```bash
-SAM3_CHECKPOINT=/models/sam3_base.pt TRACKING_BACKEND=sam3 python web/app.py
-```
-
-`SAM3_CHECKPOINT` alone only works with a **base-architecture** checkpoint
-(the one `build_sam3_video_predictor` loads by default, opt-in `sam3_multiplex`
-OFF). It does NOT work with a multiplex checkpoint (e.g. `sam3.1_multiplex.pt`)
--- the base builder's strict state-dict load can't consume the multiplex
-checkpoint's keys. To run the multiplex checkpoint, enable the `sam3_multiplex`
-knob below instead; it selects the multiplex builder, which resolves its own
-checkpoint (either `SAM3_CHECKPOINT` if set, or an auto-download of
-`facebook/sam3.1`'s `sam3.1_multiplex.pt`).
-
-Optional H100 optimizations:
-
-```bash
-SAM3_COMPILE=1 SAM3_USE_FA3=1 TRACKING_BACKEND=sam3 python web/app.py
-```
-
-`SAM3_USE_FA3=1` requires the optional Flash Attention 3 installation described
-by Meta. Leave it disabled until that dependency is installed on the target host.
-Note: `SAM3_USE_FA3` is currently accepted for call-site compatibility but not
-wired to either builder -- the base builder (`sam3_multiplex` OFF) doesn't take
-a `use_fa3` argument at all, and the multiplex builder (below) always forces
-`use_fa3=False` regardless of this env var.
+The synthetic test checks the base tracker. For actual camera views and identity, [run a reference match](development.md). Inspect the replay for the actual backend and the job log for propagation errors. A Kalman fallback invalidates a SAM timing.
 
 ## SAM 3.1 Object Multiplex (`sam3_multiplex`, default OFF)
 
@@ -77,8 +36,7 @@ different tracking heuristics than the base builder:
 
 Lower detection thresholds plus boundary suppression and masklet confirmation
 shift mask, re-seed, and occlusion behavior versus the base path -- this is
-why the knob defaults OFF pending a qm8-qm12 A/B, not because of any known
-regression.
+one reason to measure both accuracy and speed before opting in. See the [historical trials](default-on-ab-2026-07-20.md).
 
 `use_fa3` is always forced `False` when building the multiplex predictor:
 its builder default is `use_fa3=True` (FlashAttention-3), which is NOT
@@ -97,8 +55,7 @@ model's does). Result: with `sam3_multiplex` ON, **every** session start
 raised `TypeError`, every view logged `Error during propagation` +
 `[DEGRADED] sam3: view produced no tracks`, and the job silently ran the
 no-SAM3 detector+fusion fallback. Any multiplex "A/B numbers" recorded before
-2026-07-20 measured that fallback, not multiplex (docs/
-default-on-ab-2026-07-20.md).
+2026-07-20 measured that fallback. See the [July trials](default-on-ab-2026-07-20.md).
 
 The multiplex build branch in `web/field/sam3_tracker.py` now shims the built
 model's `init_state` to accept-and-drop the kwarg. The shim is
@@ -107,7 +64,7 @@ signature-guarded: if a future sam3 release adds `offload_state_to_cpu` (or a
 multiplex run's job log for `Error during propagation` before trusting its
 numbers.
 
-## Selective mask propagation (`selective_mask_prop`, default OFF)
+## Selective mask propagation (`selective_mask_prop`, default on)
 
 Re-implementation of arXiv 2606.13033 (Holmberg 2026). The reference project
 [holma91/selective-mask-propagation](https://github.com/holma91/selective-mask-propagation)
@@ -122,8 +79,7 @@ Every other tracking path in this doc runs SAM propagation on **every**
 frame for **every** tracked object: full-frame mask decode, encode, and
 memory-bank update, whether or not the object's identity is actually in
 doubt. Profiling attributes about 77% of a job's wall clock to that
-propagation stage (see the memory notes on job perf), so it is the only
-lever left with real headroom.
+propagation stage (see the memory notes on job perf), so this was a priority for optimization.
 
 `selective_mask_prop` inverts the architecture: a cheap per-frame
 tracking-by-detection (TBD) pass runs on *every* frame for *every* object
@@ -137,45 +93,12 @@ precision is wasted on them), and P4 (paying for precision only where it
 resolves an actual ambiguity) findings from the July 2026 tech-upgrade
 review.
 
-`selective_mask_prop` is a per-job/env knob (`SELECTIVE_MASK_PROP`) and
-defaults OFF pending a qm8-qm12 A/B, same posture as `sam3_multiplex` above.
+`selective_mask_prop` (`SELECTIVE_MASK_PROP`) defaults on. Set it to false
+for a uniform propagation baseline.
 
 ### Knobs
 
-| knob | env var | default | meaning |
-|------|---------|---------|---------|
-| `selective_mask_prop` | `SELECTIVE_MASK_PROP` | `False` | master switch for the whole selective path |
-| `selective_margin_entry` | `SELECTIVE_MARGIN_ENTRY` | `0.05` | TBD assignment margin below which a frame opens an ambiguity window |
-| `selective_margin_exit` | `SELECTIVE_MARGIN_EXIT` | `0.10` | margin an assignment must clear to count as a "clean" seed/settle frame |
-| `selective_gap_trigger` | `SELECTIVE_GAP_TRIGGER` | `7` | consecutive missed frames before a reappearing track opens a window |
-| `selective_min_streak` | `SELECTIVE_MIN_STREAK` | `5` | consecutive clean frames required for both the backward seed walk and the exit machine's settle |
-| `selective_window_max_frames` | `SELECTIVE_WINDOW_MAX_FRAMES` | `120` | hard cap on a window's SAM-propagated span before it force-closes healthy (`end`) |
-| `selective_mask_overlap_exit` | `SELECTIVE_MASK_OVERLAP_EXIT` | `0.90` | pixel-IoU at which two windows' masks count as converged and both are `killed` to TBD; higher = only near-total collapse kills |
-| `selective_kill_coast` | `SELECTIVE_KILL_COAST` | `False` | on a `killed` exit, coast each object from its last confident SAM box at constant velocity instead of reverting to appearance-blind raw TBD |
-| `selective_kill_coast_frames` | `SELECTIVE_KILL_COAST_FRAMES` | `24` | coast budget in frames; ends early when a TBD detection re-claims the box at margin >= `selective_margin_exit` |
-| `selective_sam_budget_frac` | `SELECTIVE_SAM_BUDGET_FRAC` | `1.0` | cross-episode SAM-frame budget, as a fraction of the view's frame count |
-| `selective_app_weight` | `SELECTIVE_APP_WEIGHT` | `0.0` | appearance cost weight in the TBD assignment cost (same-color pairs only); `0.0` = off |
-| `selective_app_ema` | `SELECTIVE_APP_EMA` | `0.9` | track-gallery EMA retention on confident matches |
-| `selective_starve_windows` | `SELECTIVE_STARVE_WINDOWS` | `False` | master switch for the starvation trigger class; `False` is an exact no-op |
-| `selective_starve_trigger` | `SELECTIVE_STARVE_TRIGGER` | `7` | dark-tail length (consecutive missed frames running to the *end* of the sequence, not just a gap) required before a never-seen-again track opens a starve window |
-| `selective_starve_max_frames` | `SELECTIVE_STARVE_MAX_FRAMES` | `0` | per-window frame cap for starve windows only; `0` = uncapped (the cross-episode `selective_sam_budget_frac` budget is the cost governor instead) |
-
-Only these fifteen are job_config knobs / env vars. The other exit/seed
-thresholds referenced in the algorithm below (`area_degradation`,
-`ioma_exit`, `seed_clean_iou`, `border_margin_px`,
-`iou_expand`, `max_missed`) are **internal `SelectiveConfig` constants** in
-`web/field/selective_prop.py`, not exposed through job_config or env -- change
-them in source if an A/B warrants. (`mask_overlap_exit` used to be on that
-list; it was promoted to the `selective_mask_overlap_exit` knob so the
-qm11 blue-gap kill threshold can be A/B'd without editing source.)
-
-**Caveat:** the margin knobs are in **1 - expanded-IoU cost units** (this
-repo's Deep-EIoU-style cost, `web/field/selective_prop.py`), **not** the
-units used in the paper's Eq. 1. The defaults above are the paper's
-start-points carried over verbatim; they have not yet been re-tuned to this
-codebase's cost scale. Treat them as an A/B starting point, not a validated
-value -- see the `selective` / `selective-sweep` profiles in
-`scripts/ab_qm8.py` below.
+Use the [tracking settings](settings.md#tracking-backend) for current defaults, ranges and aliases. The margin thresholds use 1 minus expanded IoU in the assignment cost. `selective_app_weight` adds appearance evidence for same-colour pairs. Frame budgets use a 5 fps reference and scale with the tracking rate when `frame_knobs_fps_relative` is enabled. The internal `SelectiveConfig` in [selective_prop.py](../web/field/selective_prop.py) also contains thresholds that the settings API cannot change.
 
 ### Algorithm, in brief
 
@@ -196,8 +119,8 @@ value -- see the `selective` / `selective-sweep` profiles in
    *clean* frames (margin >= `selective_margin_exit`, box not overlapping
    any other object) -- that run's earliest frame is where SAM gets seeded.
    Candidates with no clean seed run are dropped.
-3. **SAM3 forward through the window** (`Sam2FieldTracker.track_selective`,
-   Task 4/5 orchestration): windows sharing an *episode* (the interval-merged
+3. **SAM3 forward through the window** (`MaskFieldTracker.track_selective`).
+   Windows sharing an *episode* (the interval-merged
    cluster described below) are grouped into one predictor session, seeded
    with *only* that group's objects (`solo_ids`) -- other tracked objects
    never enter the SAM session for a window that doesn't need them.
@@ -279,9 +202,7 @@ behind an obstruction, presenting only a sliver YOLO never re-fires on)
 just has its TBD stream end, permanently, at `max_missed` -- no ambiguity is
 ever created, so no window ever opens, and selective mode loses the robot
 that baseline's uniform SAM3 keeps tracking (detector-free persistence). See
-`docs/selective-mask-prop-blue-gap.md` for the full diagnosis
-(`docs/superpowers/specs/2026-07-21-selective-starvation-windows-design.md`
-is the approved design).
+`docs/selective-mask-prop-blue-gap.md` for the original diagnosis.
 
 `selective_starve_windows` (default `False`, exact no-op when off) adds a
 third trigger class in `find_windows`, evaluated after margin/gap and
@@ -359,7 +280,7 @@ Every downstream consumer of `info["mask"]` was audited (Task 6) to treat
 
 ### Fallback behavior
 
-`Sam2FieldTracker._run_view_tracking` (`web/app.py`) calls `track_selective`
+`InferenceJob._run_view_tracking` (`web/app.py`) calls `track_selective`
 only when `selective_mask_prop` is on. **Any** exception it raises (other
 than a user-initiated stop) is caught, logged as
 `[selective] FALLBACK view=<name>: <error>`, and the view falls through to
@@ -379,7 +300,3 @@ selective run can never lose a view's tracks outright.
   mode's per-frame TBD detection already covers every frame from the start,
   so there is no "late-seeded" history left to backfill and no bootstrap
   frame whose earlier history needs a backward pass.
-- DEFAULT OFF pending a qm8-qm12 A/B (`scripts/ab_qm8.py` profiles
-  `selective` and `selective-sweep`), same posture as `sam3_multiplex`: no
-  known regression, just not yet validated on the identity-heavy qm11/qm12
-  matches.

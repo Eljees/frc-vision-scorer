@@ -1,0 +1,21 @@
+# Experiments worth knowing about
+
+Check here before spending GPU time. A result applies to the listed recording, model and settings. See [how to compare runs](development.md#accuracy) and [current defaults](settings.md). The commit IDs identify evidence or the implementation available at the time.
+
+| Question | Evidence | Current decision and when to revisit |
+|---|---|---|
+| Can stationary masks without fresh detections be removed safely? | The [hijack cull](../web/field/mask_tracker.py) removed a trench mask in roughly 12 s instead of 80 s on QM72. On QM24 confirmed teams fell from four to one. Reverted in `af04e3b6e`. | Keep `cull_hijack_enabled` off by default. A robot parked in a camera blind spot looks stationary too. Test positive evidence of a mask transfer before culling. `cull_low_prob_max` alone has no effect. |
+| Can high SAM confidence protect objects from eviction? | `evict_prob_immune=0.8` on 2026 Curie QM8–10 auto and QM11 full. Coverage slipped for 2724 and 1024. [Registry notes](../web/job_config.py), `3b8020f2b`. | Leave off. Revisit with a signal that distinguishes stationary equipment from a real parked robot. |
+| Does matching embeddings within each camera improve relinking? | `fused_per_cam_relink=true` blocked useful cross-view relinks. Curie QM8 misidentification increased from 12.5 to 14.0 seconds. 2025 HOP QM2 was flat. [Registry notes](../web/job_config.py), `b23b8cb72`. | Leave off. Revisit if a different embedder produces more same-camera matches above the threshold. |
+| Can coasting recover collapsed masks? | [QM11 blue-gap trials](selective-mask-prop-blue-gap.md) with overlap thresholds 0.90, 0.95 and 0.97 and kill-coasting yielded identical results. Five of seven killed windows began converged. `7748e7d43`. | Leave kill-coasting off. Test evidence available before the window opens. Selective propagation itself is now on. |
+| Can extra threads speed up three cameras? | [Issue 3](https://github.com/Paradox2102/frc-vision-scorer/issues/3) reports 444.6 s sequential versus 468.5 s threaded on one 96 GB host. The thread pool shared an interpreter. [Process workers](../web/field/process_views.py) arrived in `fbbfec3c4`. | Prefer the launcher worker recommendation. Revisit threads if profiling shows lower interpreter contention. |
+| How many processes help? | [Paired Curie trials](../benchmarks/CONCURRENCY.md), `3bce0316d`. Two workers cut one minute of RTX PRO 6000 tracking from 78.69 to 68.63 seconds. Three saved another 1.73 s but raised peak memory. Two staggered jobs improved queue time on four hosts. | Compare admitted worker counts and memory. Time the first result and whole queue separately. Check identity changes on longer matches. |
+| Is 5 fps still the baseline? | After scaling frame budgets with tracking rate, the [November sweep](../web/job_config.py) favoured 10 fps on four labelled matches at greater cost. Single runs, `cdcbcc7a1`. | Balanced uses 10 fps. Express duration controls at the 5 fps reference. Repeat the four-match comparison before changing defaults. |
+
+## Historical material
+
+The [original 77 profiles](../scripts/archive/qm8_profiles.py) are evidence of earlier experiments. Their omitted settings inherit today's server defaults. Some now resolve identically. For a historical investigation use `scripts/ab_qm8.py --historical-profile NAME` with the original revision's settings and Manta access. Check resolved differences first. The normal `--profile` list contains maintained comparisons with explicit switches and defaults to one baseline. Its auto-path scores use Manta. The contributor commands use the hand labels in this repository.
+
+The [July default review](default-on-ab-2026-07-20.md), [older re-identification test](acceptance/reid.md), [technology review](tech-upgrade-review-2026-07.md) and [swarm proposal](max-quality-swarm-plan-2026-11.md) describe past work. For current capabilities use [installation](installation.md), [testing](testing.md) and [benchmarks](../benchmarks/README.md).
+
+For a new entry, record the change, revision, match keys, sample size, effective settings, timing and quality trade-offs. Include a reason to revisit or retire the idea. Keep private footage and logs out of the entry.

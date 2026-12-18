@@ -32,7 +32,7 @@ Review: nothing is used until listed in review.json "keep" (load_manifest). Nov 
 145 dropped (any visible robot/bumper -> drop); every crop actually used (428 train after the
 per-region cap + 349 test) was re-checked on contact sheets Nov 11: no robots. The 2026cur_qm11
 "OVERFLOW" crate with "1477" printed on its red base is field equipment (the known qm11 poison
-read, docs/superpowers/plans/2026-07-07-vlm-quality-checks.md), not a robot.
+read, docs/development.md), not a robot.
 
 Output (MAIN/data/teacher/equipment_negs):
   crops/<source>/<label>_<det>_f<frame>_<k>.jpg, manifest.jsonl, contact_<split>.jpg,
@@ -67,9 +67,6 @@ OUT = MAIN / "data/teacher/equipment_negs"
 FOOTAGE = MAIN / "data/test_footage"
 VIDEOS = {  # sources whose video is not data/test_footage/<ev_qm>.mp4
     "2026hop_qm30": FOOTAGE / "2026hop_match.mp4",
-    "2026cur_qm8": MAIN / "web/uploads/ff4be1d9-b8e5-49ff-ac78-4a6a0e77a697.mp4",
-    "2026cur_qm10": MAIN / "web/uploads/e67173bf-170e-4865-8a19-bf088ff46105.mp4",
-    "2026cur_qm11": FOOTAGE / "2026cur_qm11.mp4",
 }
 TEST_SOURCES = {"2026alhu_qm51", "2026bcvi_qm48", "2026cur_qm8", "2026cur_qm11"}
 VERIFY_MAD = 12.0      # mean abs diff (0-255) between the stored crop and the re-read frame region
@@ -134,7 +131,8 @@ def cur_sources() -> List[dict]:
 
 
 def video_for(source: str) -> Path:
-    return VIDEOS.get(source, FOOTAGE / f"{source}.mp4")
+    from web.field.auto_calibrate import local_video_for
+    return local_video_for(source, [FOOTAGE, MAIN / "data/videos"]) or VIDEOS.get(source, FOOTAGE / f"{source}.mp4")
 
 
 def read_frame(cap, fi: int) -> Optional[np.ndarray]:

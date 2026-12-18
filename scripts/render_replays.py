@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """Render replay HUD videos with the final labels, one at a time
-(docs/superpowers/specs/2026-11-10-hud-post-render-design.md section 7).
+(docs/code-map.md).
 
     .venv/bin/python scripts/render_replays.py --replays ID [ID ...]
     .venv/bin/python scripts/render_replays.py --since 2026-11-10 [--list]

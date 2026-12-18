@@ -128,8 +128,9 @@ to the paid service if the local model fails. Restart after changing `.env`.
 ### Native installs
 
 Install the tools for your OS. Launcher users can then return to [CLI setup](#cli-setup) or [Desktop launcher](#desktop-launcher). For a manual installation run **one** GPU recipe and
-[finish the installation](#finish-the-native-install). The pinned
-requirements include runtime packages missing from `pyproject.toml`.
+[finish the installation](#finish-the-native-install). The root `pyproject.toml`
+covers the launcher. Use the hardware recipe for the inference environment.
+The [pinned SAM revisions](../deploy/runpod/requirements-runpod-git.txt) are shared across recipes.
 
 **Ubuntu or Debian** (NVIDIA or AMD)
 

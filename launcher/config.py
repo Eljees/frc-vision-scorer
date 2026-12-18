@@ -10,8 +10,6 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from dotenv import dotenv_values
-
 from deploy.runpod.profiles import REPO_DEFAULTS, tier_for_vram
 from web.cpu_budget import effective_cpu_count
 
@@ -318,6 +316,8 @@ class Store:
             write_private(self.update_policies, policies)
 
     def inputs(self):
+        from dotenv import dotenv_values
+
         existing = dotenv_values(self.root / ".env", interpolate=False)
         saved = read_json(self.keys)
         # Never expand a preference file into arbitrary child environment variables.

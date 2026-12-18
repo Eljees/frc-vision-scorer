@@ -1,9 +1,11 @@
 # Default-ON candidacy A/B — rts_smooth, global_identity_resolve, sam3_multiplex (2026-07-20)
 
+> Historical notes. See [current settings](settings.md), [experiment decisions](experiments.md) and the [development workflow](development.md) before running these examples.
+
 Question: the three merged-but-default-OFF tech-upgrade features — do they improve
-results enough to flip on by default? Harness: `scripts/ab_qm8.py --profile
+results enough to flip on by default? Harness: `scripts/ab_qm8.py --historical-profile
 default-on` (six arms on qm11: per-feature isolation + the stacked proposed
-default twice for rerun stability), then `--profile default-on-cross` on qm8.
+default twice for rerun stability), then `--historical-profile default-on-cross` on qm8.
 `score()` gained identity metrics for this run: `mislabel` (slot label vs Manta
 DS position under geometric pairing) and `slot_map`, plus per-arm `job_id` /
 `job_s`.

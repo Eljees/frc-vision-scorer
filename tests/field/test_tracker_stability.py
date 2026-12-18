@@ -1,5 +1,5 @@
 """Position-stability behaviors: corner-only downweight, coast velocity
-decay, teleport suppression. See docs/superpowers/specs/2026-06-12-field-map-v2-design.md."""
+decay, teleport suppression. See docs/code-map.md."""
 import numpy as np
 
 from web.field.tracker import FieldTracker, FieldDetection

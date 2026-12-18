@@ -1,6 +1,6 @@
 """Window labels: relabel a finished replay from reads on short track windows.
 
-Spec: docs/superpowers/specs/2026-11-09-jev-window-labels-design.md.
+See docs/code-map.md.
 
 A slot's track is cut into windows of at most MAX_WINDOW_S (split at gaps and
 jumps); a reader names each window from a few native-resolution crops; the
@@ -812,7 +812,7 @@ class Params:
     seed: int = 0                              # lineup letter order
     model_key: str = "jev-1.14.0"
     ball_note: Optional[str] = None            # None = jev_reader.BALL_NOTE_2026
-    # Event lineup (docs/superpowers/specs/2026-11-10-event-lineup-design.md).
+    # Event lineup (docs/code-map.md).
     # Every default keeps the stage exactly as it was.
     event_lineup: bool = False                 # borrowed rows, colour bar, anchors_out
     borrowed: dict = field(default_factory=dict)      # team -> [Anchor], fetched by the caller

@@ -46,9 +46,8 @@ field, merging all three cameras in field coordinates. When a robot goes
 somewhere no camera can see, it coasts instead of becoming a "new" robot when
 it reappears. **SAM 3** (Meta's Segment Anything 3) masks and follows whole
 robots, but only runs where it's needed: when robots get close, cross, or
-disappear behind something. Running SAM 3 on every robot every frame was
-tried and was both slower and worse on the ground truth, as were higher
-frame rates.
+disappear behind something. The current Balanced preset samples at 10 fps. See the
+[tracking guide](SAM3.md) for selective windows and [past results](experiments.md) for the frame-rate trade-off.
 
 ### Identity: reading bumper numbers
 
@@ -102,6 +101,8 @@ stuck on the bump. Everything exports as JSON.
 ![Event-wide rankings: defense and cycles per teleop minute](blog/img/scouting_rankings_combined.png)
 
 ## How It's Tested
+
+[Run the reference matches](development.md) · [Find the implementation](code-map.md) · [Review earlier experiments](experiments.md)
 
 Changes are judged against **hand-tracked ground truth**, not the pipeline's
 own opinion. The annotator (`scripts/gt_annotator_server.py`) lets you follow
