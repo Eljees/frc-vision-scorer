@@ -138,15 +138,29 @@ In `./parallax config`, `settings` holds the selected options, `recommendations`
 
 - Defaults, saved preferences and one-time CLI or desktop selections are applied in that order. The resolved values shown under **Advanced settings** take precedence over the same settings in the shell or `.env`. The launcher passes them to the child before any ML imports. For Docker the internal address is `0.0.0.0` and the published port stays on host loopback.
 - `--reader auto` chooses local Gemma on NVIDIA. It never enables hosted calls, even if an old `.env` contains an empty `JEV_URL`. Use `--reader hosted` to explicitly send crops to TypeSafe, which may incur charges. PARSeq reads post-match digits locally. The existing shell scripts remain available for custom endpoints and vLLM.
-- The CLI and launcher share `~/.config/parallax/`. Set `PARALLAX_CONFIG_DIR` to a different absolute directory to isolate installations. The files are `settings.json`, `credentials.json` and `launcher.log`. Saved keys are plaintext with owner-only permissions. Shell credentials override launcher keys, followed by repository `.env` values. Never share credentials or unreviewed logs.
+- The CLI and launcher share `~/.config/parallax/`. Set `PARALLAX_CONFIG_DIR` to a different absolute directory to isolate installations. This directory holds `settings.json`, `credentials.json`, `benchmark.json`, per-checkout preferences in `updates.json` and `launcher.log`. Saved keys are plaintext with owner-only permissions. Shell credentials override launcher keys, followed by repository `.env` values. Never share credentials or unreviewed logs.
 - The launcher leaves `.env` and your global environment unchanged. The running app can still apply runtime and per-job overrides through [JobConfig](../web/job_config.py).
 
 ## Updates and support
 
-Choose **Check for updates** or use `./parallax update`. Stop active scorers, review the available version, then choose **Download & install** or use `./parallax update --install`. This updates the checkout in place. Quit and reopen the launcher to load the new code. See [release and recovery instructions](../docs/releases.md) for Git requirements, dependencies and Docker image tags. The launcher makes the GitHub request only when you ask.
+Choose **Check for updates** or use `./parallax update`. Stop active scorers, review the available version, then choose **Download & install** or use `./parallax update --install`. This updates the checkout in place. Quit and reopen the launcher to load the new code. See [release and recovery instructions](../docs/releases.md) for Git requirements, dependencies and Docker image tags.
+
+**Updates on startup** applies to this checkout. Select a setting and press **Save**, or use the CLI below. The desktop and SSH web launchers check once when their process starts. Refreshing a browser tab, starting the scorer and running CLI diagnostics never start an automatic update.
+
+| On startup | CLI |
+|---|---|
+| Manual only (default, no request to GitHub) | `./parallax setup --startup-updates manual` |
+| Check for updates and show the available release | `./parallax setup --startup-updates check` |
+| Download and install the latest newer stable release automatically | `./parallax setup --startup-updates install` |
+
+Automatic installation changes the entire checkout, including tracked models. Use manual updates if other tools start scorers directly from the same directory. If a check fails, the launcher displays the error and you can retry from the header.
 
 **Report an issue** opens [GitHub Issues](https://github.com/Paradox2102/frc-vision-scorer/issues/new/choose). It sends no logs or credentials. Include the release number, launch method and the failing check. Keep private launcher links out of screenshots.
 
 ## Compare presets
 
-Run `./parallax benchmark --presets --export my-gpu.json` for three SAM 3 timings per mode and a component report. It uses one view, one job, automatic loaders and the default chunk size for comparison, regardless of manual settings. It needs a cached checkpoint or approved model access. No settings are saved. The [hardware database](../benchmarks/README.md) explains how to review the file and contribute it. A matching example beside the mode selector shows the measured GPU name and the median time for a synthetic clip. It does not predict a full match time.
+Select **Compare hardware benchmarks** below the preset buttons. The offline comparison sorts all recorded GPU and runtime combinations by the selected mode. The separate Curie QM8 tables show the effect of camera workers, overlapping jobs and parallel analysis on real footage. The three times beside the presets are medians for one synthetic 20-second clip. They cannot predict full match time.
+
+The launcher matches the release, hardware profile and runtime. It prefers the same GPU model, then the closest CPU count. **Profile example** means the recorded GPU differs from yours. If there is no matching report, the buttons show only the preset names. Run `./parallax config` to see the same `preset_reference` in the CLI. The results never change your settings.
+
+Run `./parallax benchmark --presets --export my-gpu.json` for three SAM 3 timings per mode and a component report. It uses one view, one job, automatic loaders and the default chunk size for comparison, regardless of manual settings. It needs a cached checkpoint or approved model access. No settings are saved. The [hardware database](../benchmarks/README.md) explains how to review the file and contribute it.

@@ -72,6 +72,10 @@ header small {
   background: #20314b;
   border-bottom: 1px solid #3c4b69;
 }
+main.updated section,
+main.updated footer .buttons {
+  display: none;
+}
 #releaseText {
   margin-right: auto;
 }
@@ -576,10 +580,101 @@ input::placeholder {
   font-size: 12px;
   margin-left: 6px;
 }
+#updatePolicy {
+  border-top: 1px solid #2a3550;
+  padding-top: 13px;
+  margin-top: 16px;
+}
+#startup_updates {
+  font-size: 13px;
+  padding: 9px 6px;
+}
+.switch small:not(:empty) {
+  display: block;
+  margin-top: 2px;
+  font-weight: 500;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
 #database {
-  display: inline-block;
   font-size: 13px;
   margin-top: 6px;
+  padding: 3px 0;
+  color: #9dc3ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#comparison {
+  width: min(940px, 96%);
+  max-height: 90svh;
+  padding: 0;
+}
+#comparison form {
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 14px 22px;
+  background: #101626;
+  border-bottom: 1px solid #303b54;
+}
+#comparison button {
+  padding: 7px 14px;
+  font-size: 13px;
+}
+#tables,
+.sources {
+  padding: 0 22px;
+}
+#tables h3 {
+  font-size: 16px;
+  margin: 22px 0 0;
+}
+#tables p {
+  font-size: 14px;
+  max-width: 80ch;
+}
+.tableScroll {
+  overflow: auto;
+  margin-top: 10px;
+}
+#tables table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#tables th,
+#tables td {
+  padding: 8px;
+  border-bottom: 1px solid #303b54;
+}
+#tables th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: #141b2c;
+  max-width: 38vw;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: min(132px, 35vw);
+}
+#tables thead {
+  color: #adbad5;
+}
+#tables .selected {
+  background: #20375c;
+  color: #dbebff;
+}
+.sources {
+  margin: 20px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 14px;
 }
 fieldset {
   margin: 17px 0;
@@ -643,5 +738,32 @@ dialog form {
   }
   h2 {
     margin-top: 13px;
+  }
+}
+
+@media (max-width: 600px) {
+  #comparison {
+    padding: 0;
+    max-width: 96vw;
+  }
+  #comparison form,
+  #tables,
+  .sources {
+    padding-inline: 12px;
+  }
+  #comparison h2 {
+    font-size: 17px;
+  }
+  #tables :is(th, td) {
+    padding: 7px 4px;
+    font-size: 12px;
+  }
+  #tables th:first-child {
+    min-width: 84px;
+    max-width: 23vw;
+  }
+  #tables h3 + p::after {
+    content: " Scroll sideways for more columns.";
+    color: #9dc3ff;
   }
 }

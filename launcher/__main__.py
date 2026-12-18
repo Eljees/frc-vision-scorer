@@ -21,6 +21,7 @@ from .config import (
     MODES,
     PROFILES,
     RUNTIMES,
+    UPDATE_POLICIES,
     WEB_PORT,
 )
 from .installer import install_blocker
@@ -118,6 +119,11 @@ def parser():
         )
         p.add_argument("--chunk", type=int, help="SAM 3 frames per chunk")
         if command == "setup":
+            p.add_argument(
+                "--startup-updates",
+                choices=UPDATE_POLICIES,
+                help="Check or install stable releases when opening this checkout's desktop or web launcher",
+            )
             p.add_argument(
                 "--reset",
                 action="store_true",

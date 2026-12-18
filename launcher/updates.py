@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tomllib
+from contextlib import contextmanager
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -69,6 +70,28 @@ def latest():
     if number(version) <= number(VERSION):
         return None
     return version
+
+
+@contextmanager
+def checkout_lock(root, *, updating=False):
+    """Coordinate launcher processes even with different scorer ports or configs."""
+    if os.name != "posix":
+        yield
+        return
+    import fcntl
+
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        mode = fcntl.LOCK_EX if updating else fcntl.LOCK_SH
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(
+                "This checkout is in use. Stop other scorers or wait for the update to finish."
+            ) from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def install(root, version):

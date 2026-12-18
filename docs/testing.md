@@ -9,6 +9,7 @@
 | Identity and window labels | A bad reader response assigns the next team's number to the wrong robot |
 | Ground-truth scoring | A change in alignment or interpolation silently changes the accuracy metric |
 | Launcher and deployment | Unsafe concurrency, keys in process arguments, inconsistent CLI and browser settings, or overwriting a modified checkout |
+| Desktop and web UI in headless Chromium | Incorrect preset timings, missing comparison data, a broken issue link or installing after canceling |
 | Release and community data | A malformed version, invalid timing, unexpected report field, or stale comparison table |
 
 Run the same tests from the repository root. Use a Python 3.12 virtual environment with Git, Git LFS, Node and Docker Compose available.
@@ -17,6 +18,7 @@ Run the same tests from the repository root. Use a Python 3.12 virtual environme
 uv venv --python 3.12 .venv-ci
 uv pip install --python .venv-ci/bin/python -r tests/requirements-ci.txt
 source .venv-ci/bin/activate
+python -m playwright install --only-shell chromium
 bash tests/cpu.sh
 python -m benchmarks --check
 node --check launcher/launcher.js
@@ -25,6 +27,8 @@ PARALLAX_GPU_ACCESS=host docker compose config --quiet
 PARALLAX_GPU_ACCESS=rocm docker compose config --quiet
 PARALLAX_GPU_ACCESS=rocm-kfd docker compose config --quiet
 ```
+
+The [browser test](../tests/test_launcher_browser.py) starts a loopback launcher with temporary preferences, an example GPU and simulated GitHub responses. It checks the displayed timings against recorded reports and exercises the installation dialog. [Git update tests](../tests/test_launcher_releases.py) use temporary local repositories to verify fast-forwards and rejected updates. CI checks Compose configuration for each GPU access method. It never rents hardware or measures GPU speed.
 
 The [test selection](../tests/cpu.sh) excludes one constructor integration test that imports the full ML server. Use the full development environment for `.venv/bin/python -m pytest`. Stop the local vLLM reader first because a lifecycle test can stop it. The SAM 2 streaming precomputation test has a known failure in the full suite.
 

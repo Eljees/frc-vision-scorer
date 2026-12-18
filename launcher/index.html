@@ -47,6 +47,15 @@
             <button id="models">Test models</button>
             <button id="benchmark">Benchmark</button>
           </div>
+          <div id="updatePolicy">
+            <label for="startup_updates">Updates on startup</label>
+            <select id="startup_updates" aria-describedby="updateHelp">
+              <option value="manual">Manual only</option>
+              <option value="check">Check for updates</option>
+              <option value="install">Download &amp; install automatically</option>
+            </select>
+            <p id="updateHelp"></p>
+          </div>
         </aside>
         <article>
           <h1>Launch settings</h1>
@@ -64,13 +73,13 @@
               What matters most?<small>SAM 3 · <span id="rate"></span></small>
             </legend>
             <div class="switch">
-              <button data-mode="speed">Speed</button>
-              <button data-mode="balanced">Balanced</button>
-              <button data-mode="detail">Detail</button>
+              <button data-mode="speed">Speed<small></small></button>
+              <button data-mode="balanced">Balanced<small></small></button>
+              <button data-mode="detail">Detail<small></small></button>
             </div>
-            <p id="modeText"></p>
             <p id="timing" hidden></p>
-            <a id="database" href="https://github.com/Paradox2102/frc-vision-scorer/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener noreferrer">Compare hardware benchmarks</a>
+            <p id="modeText"></p>
+            <button id="database" class="quiet" aria-haspopup="dialog">Compare hardware benchmarks</button>
           </fieldset>
           <label for="reader">Team identification</label>
           <select id="reader">
@@ -188,6 +197,17 @@
         </div>
       </footer>
     </main>
+    <dialog id="comparison" aria-labelledby="comparisonTitle">
+      <form method="dialog" class="line">
+        <h2 id="comparisonTitle">Hardware benchmarks</h2>
+        <button autofocus>Close</button>
+      </form>
+      <div id="tables"></div>
+      <div class="sources">
+        <a href="https://github.com/Paradox2102/frc-vision-scorer/blob/main/benchmarks/RESULTS.md" target="_blank" rel="noopener noreferrer">Full results on GitHub</a>
+        <a href="https://github.com/Paradox2102/frc-vision-scorer/blob/main/benchmarks/README.md" target="_blank" rel="noopener noreferrer">Contribute a result</a>
+      </div>
+    </dialog>
     <dialog id="confirm">
       <h2 id="title"></h2>
       <p id="prompt"></p>

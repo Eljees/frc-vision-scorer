@@ -81,6 +81,8 @@ with the CLI. Select **Launch Parallax**, then **Open Parallax**. Hosted Jev
 requires explicit selection. See the [launcher guide](../launcher/README.md) for
 setup, profiles and credential storage.
 
+Before launching, select **Compare hardware benchmarks** to see measurements from different GPUs. The times above it cover a short, single-camera tracking test. Use the [real footage trials](../benchmarks/CONCURRENCY.md) to plan parallel processing. [Automatic updates](../launcher/README.md#updates-and-support) are optional for each checkout.
+
 **Camera limit**, **Parallel jobs** and **Parallel analysis** each show their
 [automatic recommendation](../launcher/README.md#parallel-processing). The 48 GB
 and 80 GB NVIDIA profiles can overlap two matches on hosts with enough CPU

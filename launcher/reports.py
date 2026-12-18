@@ -1,5 +1,6 @@
 """Shareable measurements. Use an explicit allowlist, never serialize a launch plan."""
 
+import csv
 import json
 import math
 import re
@@ -98,7 +99,8 @@ def validate(row):
     profile = Hardware(**hw).recommended
     require(profile != "cpu" and profile == row["profile"], "profile")
     require(
-        row["runtime"] != "docker" or PROFILES[profile].backend in ("CUDA", "ROCm"), "runtime"
+        row["runtime"] != "docker" or PROFILES[profile].backend in ("CUDA", "ROCm"),
+        "runtime",
     )
     require(integer(row["cameras"], 1, 3) and integer(row["jobs"], 1, 4), "concurrency")
 
@@ -199,12 +201,59 @@ def references(root):
         return [
             {
                 "gpu": r["hardware"]["gpu"],
+                "cpus": r["hardware"]["cpus"],
+                "provider": r["provider"],
+                "version": r["version"],
+                "date": r["date"],
                 "profile": r["profile"],
                 "runtime": r["runtime"],
                 "seconds": medians(r["tracking"]),
             }
             for _, r in records(root)
-            if r["tracking"] and r["version"] == VERSION
+            if r["tracking"]
         ]
     except ValueError:
+        return []
+
+
+def preset_reference(rows, plan):
+    """Only compare the same release and runtime. Name any profile fallback."""
+    hw = plan["hardware"]
+
+    def model(name):
+        return name.lower().removeprefix("nvidia ").removeprefix("geforce ")
+
+    candidates = (
+        row
+        for row in rows
+        if row["profile"] == plan["profile"]
+        and row["runtime"] == plan["runtime"]
+        and row["version"] == VERSION
+    )
+
+    def same_gpu(row):
+        return model(row["gpu"]) == model(hw["gpu"])
+
+    def rank(row):
+        return (
+            same_gpu(row),
+            -abs(row["cpus"] - hw["cpus"]),
+            row["date"],
+        )
+
+    best = max(candidates, key=rank, default=None)
+    return {**best, "same_gpu": same_gpu(best)} if best else None
+
+
+def replay_references(root):
+    """An absent or incomplete replay dataset must not prevent startup."""
+    path = root / "benchmarks/concurrency.csv"
+    if not path.is_file():
+        return []
+
+    from benchmarks.concurrency import summaries
+
+    try:
+        return list(summaries(path))
+    except (OSError, csv.Error, KeyError, ValueError, TypeError):
         return []

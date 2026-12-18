@@ -15,7 +15,7 @@ from pathlib import Path
 from web.version import VERSION
 
 from .config import DEFAULTS, MAX_JOBS, PROFILES, WEB_PORT, detect, settings
-from .reports import references
+from .reports import replay_references
 from .runtime import listening
 
 
@@ -30,6 +30,7 @@ class LauncherServer(ThreadingHTTPServer):
         self.browser = False
         self.ready = False
         self.report_title = ""
+        self.update_notice = ""
         self.quit = threading.Event()
 
     def api(self, action, data):
@@ -48,6 +49,7 @@ class LauncherServer(ThreadingHTTPServer):
                     "ready": self.ready,
                     "available": r.available,
                     "updated": r.updated,
+                    "update_notice": self.update_notice,
                 }
             if action == "load":
                 return {
@@ -57,7 +59,8 @@ class LauncherServer(ThreadingHTTPServer):
                     "max_jobs": MAX_JOBS,
                     "settings": r.store.load(),
                     "profiles": {k: v.label for k, v in PROFILES.items()},
-                    "references": references(r.store.root),
+                    "references": r.references,
+                    "replays": replay_references(r.store.root),
                 }
             if r.updated and action != "quit":
                 raise ValueError("Reopen the launcher to use the new release.")
@@ -118,33 +121,52 @@ class LauncherServer(ThreadingHTTPServer):
             if action not in tasks:
                 raise ValueError("Unknown operation.")
 
-            def work():
-                try:
-                    tasks[action]()
-                except (
-                    ValueError,
-                    TypeError,
-                    OSError,
-                    subprocess.SubprocessError,
-                ) as exc:
-                    r.message = str(exc)
-                finally:
-                    with r.lock:
-                        r.task = ""
-
-            r.task, r.message, r.report = action, "", []
-            self.report_title = (
-                {
-                    "doctor": "Diagnostics",
-                    "models": "Model checks",
-                    "benchmark": "Benchmark",
-                }.get(action, "Results")
-                + " · "
-                + cfg["runtime"].capitalize()
-            )
-            self.worker = threading.Thread(target=work)
-            self.worker.start()
+            self.run_task(action, tasks[action], cfg["runtime"])
             return {}
+
+    def startup(self):
+        """Run once per launcher process, never on page reload or a scorer start."""
+        r = self.runtime
+        with r.lock:
+            policy = r.store.load()["startup_updates"]
+            if policy == "manual" or self.worker or r.running():
+                return
+
+            def check():
+                r.check_update()
+                if policy == "install" and r.available:
+                    with r.lock:
+                        r.task = "update"
+                    r.update()
+
+            self.run_task("updates", check)
+
+    def run_task(self, action, task, runtime=""):
+        """Caller holds the runtime lock until the worker has been registered."""
+        r = self.runtime
+
+        def work():
+            try:
+                task()
+            except (ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
+                r.message = str(exc)
+            finally:
+                with r.lock:
+                    if action in ("updates", "update") and not r.updated:
+                        self.update_notice = r.message
+                    r.task = ""
+
+        if action in ("updates", "update"):
+            self.update_notice = ""
+        r.task, r.message, r.report = action, "", []
+        title = {
+            "doctor": "Diagnostics",
+            "models": "Model checks",
+            "benchmark": "Benchmark",
+        }.get(action, "Results")
+        self.report_title = f"{title} · {runtime.capitalize()}" if runtime else title
+        self.worker = threading.Thread(target=work)
+        self.worker.start()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -256,6 +278,7 @@ def serve(runtime, desktop, port=None):
     signal.signal(signal.SIGTERM, interrupt)
     scorer_port = runtime.store.load()["port"]
     with bind_launcher(runtime, 0 if desktop else port, scorer_port) as server:
+        server.startup()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

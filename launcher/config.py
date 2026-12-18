@@ -21,6 +21,7 @@ KEYS = ("TBA_API_KEY", "HF_TOKEN", "JEV_TYPESAFE_API_TOKEN")
 DEFAULTS = {
     "profile": "auto",
     "runtime": "native",
+    "startup_updates": "manual",
     "mode": "balanced",
     "reader": "auto",
     "port": 8004,
@@ -33,6 +34,7 @@ DEFAULTS = {
 MAX_JOBS = 4
 ANALYSIS_MODES = ("auto", "on", "off")
 RUNTIMES = ("native", "docker")
+UPDATE_POLICIES = ("manual", "check", "install")
 MODES = {"speed": 5, "balanced": int(REPO_DEFAULTS["sam3_track_fps"]), "detail": 15}
 
 
@@ -219,6 +221,7 @@ def settings(values):
     for key, options in (
         ("profile", ["auto", *PROFILES]),
         ("runtime", RUNTIMES),
+        ("startup_updates", UPDATE_POLICIES),
         ("mode", MODES),
         ("reader", ("auto", "local", "hosted")),
         ("parallel_analysis", ANALYSIS_MODES),
@@ -274,11 +277,16 @@ class Store:
             os.getenv("PARALLAX_CONFIG_DIR", Path.home() / ".config/parallax")
         )
         self.preferences = self.directory / "settings.json"
+        self.update_policies = self.directory / "updates.json"
         self.tuning = self.directory / "benchmark.json"
         self.keys = self.directory / "credentials.json"
 
     def load(self):
-        return settings(read_json(self.preferences))
+        # An opt-in for one installation must never update a different clone.
+        values = read_json(self.preferences)
+        policies = read_json(self.update_policies)
+        values["startup_updates"] = policies.get(str(self.root.resolve()), "manual")
+        return settings(values)
 
     def save(self, values, keys):
         cfg = settings(values)
@@ -298,7 +306,16 @@ class Store:
                 else:
                     saved.pop(key, None)
             write_private(self.keys, saved)
+        policy = cfg.pop("startup_updates")
         write_private(self.preferences, cfg)
+        policies = read_json(self.update_policies)
+        checkout = str(self.root.resolve())
+        if policies.get(checkout, "manual") != policy:
+            if policy == "manual":
+                policies.pop(checkout)
+            else:
+                policies[checkout] = policy
+            write_private(self.update_policies, policies)
 
     def inputs(self):
         existing = dotenv_values(self.root / ".env", interpolate=False)

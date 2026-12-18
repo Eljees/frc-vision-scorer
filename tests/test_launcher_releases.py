@@ -291,3 +291,81 @@ def test_update_rechecks_checkout_after_download(checkout, monkeypatch):
         updates.install(root, "2026.1.1.0")
     assert (root / "pyproject.toml").read_text() == "local edit"
     assert git(root, "rev-parse", "HEAD") == before
+
+
+@pytest.mark.parametrize("policy", ["manual", "check", "install"])
+def test_update_policy_is_per_checkout_and_runs_once(checkout, monkeypatch, policy):
+    root, sha = checkout
+    store = Store(root, root.parent / "prefs")
+    other = Store(root.parent / "other", store.directory)
+    assert store.load()["startup_updates"] == "manual"
+    store.save({"startup_updates": policy}, {})
+    assert other.load()["startup_updates"] == "manual"
+    runtime = Runtime(store, GPU)
+    monkeypatch.setattr("launcher.runtime.free_port", lambda port: True)
+    with LauncherServer(runtime) as server:
+        server.startup()
+        if policy == "manual":
+            assert server.worker is None
+            return
+        worker = server.worker
+        worker.join(10)
+        assert not worker.is_alive()
+        assert server.api("load", {})["settings"]["startup_updates"] == policy
+        server.startup()
+        assert server.worker is worker
+        status = server.api("status", {})
+        if policy == "install":
+            assert status["updated"], status["message"]
+            assert git(root, "rev-parse", "HEAD") == sha
+            assert "Reopen" in status["message"]
+        else:
+            assert git(root, "rev-parse", "HEAD") != sha
+            assert status["available"] == "2026.1.1.0"
+            assert "2026.1.1.0" in status["update_notice"]
+        store.save({}, {})
+        assert store.load()["startup_updates"] == "manual"
+
+
+@pytest.mark.parametrize("failure", ["offline", "busy", "edited"])
+def test_automatic_update_failure_keeps_checkout_and_launcher_usable(
+    checkout, monkeypatch, failure
+):
+    root, _ = checkout
+    before = git(root, "rev-parse", "HEAD")
+    store = Store(root, root.parent / "prefs")
+    store.save({"startup_updates": "install"}, {})
+    runtime = Runtime(store, GPU)
+    monkeypatch.setattr("launcher.runtime.free_port", lambda port: failure != "busy")
+    if failure == "offline":
+
+        def offline():
+            raise ValueError("Offline")
+
+        monkeypatch.setattr(updates, "latest", offline)
+    if failure == "edited":
+        (root / "pyproject.toml").write_text("local edit")
+    with LauncherServer(runtime) as server:
+        server.startup()
+        server.worker.join(10)
+        status = server.api("status", {})
+        assert status["update_notice"] and not status["task"] and not status["updated"]
+        assert server.api("preview", {"settings": {}})["profile"] == "nvidia-24gb"
+        assert git(root, "rev-parse", "HEAD") == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="checkout locks use flock")
+def test_update_refuses_another_launcher_scorer_even_on_a_different_port(
+    tmp_path, monkeypatch
+):
+    runtime = Runtime(Store(tmp_path, tmp_path / "prefs"), GPU)
+    runtime.available = "2027.1.0.0"
+    monkeypatch.setattr("launcher.runtime.free_port", lambda port: True)
+    monkeypatch.setattr(updates, "install", lambda *_: "Installed")
+    with (
+        updates.checkout_lock(tmp_path),
+        pytest.raises(ValueError, match="checkout is in use"),
+    ):
+        runtime.update()
+    runtime.update()
+    assert runtime.updated

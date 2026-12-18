@@ -12,12 +12,14 @@ import socket
 import subprocess
 import tempfile
 import threading
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import updates
 from .config import KEYS, Store, detect, probe, resolve
 from .diagnostics import PREFIX
 from .installer import APP, COMPOSE, JUDGE, install_blocker, install_steps, installation
+from .reports import preset_reference, references
 from .tuning import apply_tuning, context, matches, resolve_tuning
 from .weights import BUMPER, check_weights
 
@@ -130,7 +132,9 @@ class Runtime:
         self.candidate = None
         self.available = None
         self.updated = False
+        self.references = references(self.store.root)
         self.lock = threading.Lock()
+        self.scorer_resources = ExitStack()
         self.log = self.store.directory / "launcher.log"
 
     def check_update(self):
@@ -147,13 +151,15 @@ class Runtime:
             raise ValueError("Check for updates first.")
         if self.running() or not free_port(self.store.load()["port"]):
             raise ValueError("Stop the scorer before installing an update.")
-        self.message = updates.install(self.store.root, self.available)
+        with updates.checkout_lock(self.store.root, updating=True):
+            self.message = updates.install(self.store.root, self.available)
         self.updated = True
         self.available = None
 
     def plan(self, values):
         inputs = self.store.inputs()
         plan = resolve(self.hw, values, inputs)
+        plan["preset_reference"] = preset_reference(self.references, plan)
         root = self.store.root
         missing = []
         plan["disk"] = shutil.disk_usage(root).free // 2**30
@@ -440,7 +446,8 @@ class Runtime:
             )
         cmd, env = self.child(plan)
         self.port = port
-        with self.open_log() as log:
+        with ExitStack() as resources, self.open_log() as log:
+            resources.enter_context(updates.checkout_lock(self.store.root))
             self.proc = subprocess.Popen(
                 cmd,
                 cwd=self.store.root,
@@ -450,6 +457,7 @@ class Runtime:
                 stderr=log,
                 stdin=subprocess.DEVNULL,
             )
+            self.scorer_resources = resources.pop_all()
         self.message = ""
 
     def running(self):
@@ -462,6 +470,7 @@ class Runtime:
         return False
 
     def cleanup(self):
+        self.scorer_resources.close()
         if self.judge and self.judge.is_file():
             subprocess.run(
                 ["bash", "web/stop_judge.sh"],

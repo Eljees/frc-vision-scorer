@@ -6,6 +6,17 @@ import re
 from collections import defaultdict
 from statistics import median
 
+# The source footage hosts are documented in CONCURRENCY.md. The preset
+# reports sometimes ran on different machines with the same GPU name.
+PROVIDERS = {
+    "3090": "local",
+    "5090": "vast",
+    "PRO 6000": "vast",
+    "A40": "runpod",
+    "L40S": "runpod",
+    "A100": "runpod",
+}
+
 
 def trials(path):
     """Keep different CPU quotas and different job counts separate."""
@@ -14,7 +25,7 @@ def trials(path):
         for line, row in enumerate(csv.DictReader(data), 2):
             if not (
                 re.fullmatch(r"[A-Za-z0-9 ]+", row["gpu"])
-                and row["cpus"].isdigit()
+                and (row["cpus"] or "").isdigit()
                 and row["clip"] in ("A", "B", "C")
                 and row["jobs"] in ("1", "2")
                 and row["parallel"] in ("0", "1")
@@ -60,44 +71,11 @@ def paired(rows, parallel, metric):
     return sum(totals)
 
 
-def render(path):
-    lines = [
-        "",
-        "## Real footage",
-        "",
-        "Times in seconds. See the [trial design, limits and recommendations](CONCURRENCY.md) and [per-job data](concurrency.csv).",
-        "",
-        "Analysis sums the median loop time for each of two clips with one camera worker and one job. Tracking uses clip A with parallel analysis and the indicated number of actual camera workers. A reduced worker count never counts as a result for the requested setting.",
-        "",
-        "| GPU | CPUs | Analysis off | Analysis on | Tracking 1 | Tracking 2 | Tracking 3 |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
-    batches = [
-        "",
-        "The next table compares the same two clips submitted in the same order, with parallel analysis and the same camera limit. The camera columns give the actual worker counts on B and A. Peak memory is sampled across the whole GPU during the two-job batch.",
-        "",
-        "| GPU | CPUs | Limit | Cameras, serial | Cameras, overlap | One job | Two jobs | Time saved | Peak GiB |",
-        "|---|---:|---:|---|---|---:|---:|---:|---:|",
-    ]
-    longer = [
-        "",
-        "### One-minute camera test",
-        "",
-        "Curie C with one job, parallel analysis and 570 samples. The table lists actual camera workers. Time to labels includes all stages of the job.",
-        "",
-        "| GPU | CPUs | Workers | Tracking | Time to labels | Peak GiB | Named observations |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
+def summaries(path):
+    """Share the measured comparisons between the launcher and the public table."""
     for (device, cpus), rows in trials(path).items():
         gpu = "RTX " + device if device in ("3090", "5090", "PRO 6000") else device
-        for row in sorted(rows, key=lambda r: r["views"]):
-            if row["clip"] == "C":
-                longer.append(
-                    f"| {gpu} | {cpus} | {row['views']} | {row['tracking_s']} s | "
-                    f"{row['job_s']} s | {int(row['peak_mib']) / 1024:.1f} | "
-                    f"{row['named']} / {row['observations']} |"
-                )
-        analysis = [f"{paired(rows, p, 'analysis_s'):.1f}" for p in ("0", "1")]
+        analysis = [paired(rows, p, "analysis_s") for p in ("0", "1")]
         tracking = []
         for views in ("1", "2", "3"):
             times = [
@@ -107,8 +85,19 @@ def render(path):
                 and r["clip"] == "A"
                 and r["requested"] == r["views"] == views
             ]
-            tracking.append(f"{median(times):.1f}" if times else "—")
-        lines.append("| " + " | ".join([gpu, cpus, *analysis, *tracking]) + " |")
+            tracking.append(median(times) if times else None)
+        minute = [
+            {
+                "workers": int(r["views"]),
+                "tracking": float(r["tracking_s"]),
+                "labels": float(r["job_s"]),
+                "peak": int(r["peak_mib"]) / 1024,
+                "named": f"{r['named']} / {r['observations']}",
+            }
+            for r in sorted(rows, key=lambda r: r["views"])
+            if r["clip"] == "C"
+        ]
+        queue = None
         groups = defaultdict(list)
         for row in rows:
             groups[row["batch"]].append(row)
@@ -141,15 +130,77 @@ def render(path):
                 " / ".join(r["views"] for r in pair) for pair in (serial, overlap)
             ]
             peak = max(int(r["peak_mib"]) for r in overlap) / 1024
+            queue = {
+                "limit": int(limit),
+                "cameras": cameras,
+                "one": one,
+                "two": two,
+                "saved": 1 - two / one,
+                "peak": peak,
+            }
+        yield {
+            "gpu": gpu,
+            "provider": PROVIDERS.get(device, "other"),
+            "cpus": int(cpus),
+            "analysis": analysis,
+            "tracking": tracking,
+            "queue": queue,
+            "minute": minute,
+        }
+
+
+def render(path):
+    lines = [
+        "",
+        "## Real footage",
+        "",
+        "Times in seconds. See the [trial design, limits and recommendations](CONCURRENCY.md) and [per-job data](concurrency.csv).",
+        "",
+        "Analysis sums the median loop time for each of two clips with one camera worker and one job. Tracking uses clip A with parallel analysis and the indicated number of actual camera workers. A reduced worker count never counts as a result for the requested setting.",
+        "",
+        "| GPU | CPUs | Analysis off | Analysis on | Tracking 1 | Tracking 2 | Tracking 3 |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    batches = [
+        "",
+        "The next table compares the same two clips submitted in the same order, with parallel analysis and the same camera limit. The camera columns give the actual worker counts on B and A. Peak memory is sampled across the whole GPU during the two-job batch.",
+        "",
+        "| GPU | CPUs | Limit | Cameras, serial | Cameras, overlap | One job | Two jobs | Time saved | Peak GiB |",
+        "|---|---:|---:|---|---|---:|---:|---:|---:|",
+    ]
+    longer = [
+        "",
+        "### One-minute camera test",
+        "",
+        "Curie C with one job, parallel analysis and 570 samples. The table lists actual camera workers. Time to labels includes all stages of the job.",
+        "",
+        "| GPU | CPUs | Workers | Tracking | Time to labels | Peak GiB | Named observations |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for result in summaries(path):
+        host = [result["gpu"], str(result["cpus"])]
+        analysis = [f"{t:.1f}" for t in result["analysis"]]
+        tracking = [f"{t:.1f}" if t is not None else "—" for t in result["tracking"]]
+        lines.append("| " + " | ".join([*host, *analysis, *tracking]) + " |")
+        if queue := result["queue"]:
             cells = [
-                gpu,
-                cpus,
-                limit,
-                *cameras,
-                f"{one:.1f}",
-                f"{two:.1f}",
-                f"{1 - two / one:.1%}",
-                f"{peak:.1f}",
+                *host,
+                str(queue["limit"]),
+                *queue["cameras"],
+                f"{queue['one']:.1f}",
+                f"{queue['two']:.1f}",
+                f"{queue['saved']:.1%}",
+                f"{queue['peak']:.1f}",
             ]
             batches.append("| " + " | ".join(cells) + " |")
+        for row in result["minute"]:
+            cells = [
+                *host,
+                str(row["workers"]),
+                f"{row['tracking']} s",
+                f"{row['labels']} s",
+                f"{row['peak']:.1f}",
+                row["named"],
+            ]
+            longer.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines + batches + longer) + "\n"

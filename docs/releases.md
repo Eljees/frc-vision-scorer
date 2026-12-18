@@ -21,7 +21,9 @@ Stop all scorers using this checkout. Save your launcher settings and choose **C
 ./parallax update --install
 ```
 
-The first command only checks. The second downloads the latest newer stable release and applies it automatically. There is no startup request or background change during a match. The launcher and scorer share the same checkout. Quit and reopen the launcher after installation. Run diagnostics, use **Repair dependencies** if the pins changed, or rebuild or pull the matching image for Docker.
+The first command only checks. The second downloads the latest newer stable release and applies it automatically. Startup updates are off by default. In the desktop or web launcher, [Updates on startup](../launcher/README.md#updates-and-support) can check for a release or install it automatically once per launcher session. The preference applies only to the current checkout. The updater checks the saved scorer port and takes an exclusive lock while installing on Linux and macOS. This also protects active launcher-managed scorers on other ports. Stop any processes started outside the launcher yourself.
+
+The launcher and scorer share the same checkout. Quit and reopen the launcher after installation. Run diagnostics, use **Repair dependencies** if the pins changed, or rebuild or pull the matching image for Docker.
 
 The updater checks the official origin, numeric version, GitHub commit ID, downloaded tag and project metadata. It fetches LFS objects before a fast-forward. It refuses tracked edits, feature branches, divergent history and file conflicts. It never resets your checkout. For a fork, a shallow clone without common history, or an older release, use a separate clone and keep your existing checkout and match data. Back up your SQLite database and uploads before switching versions.
 

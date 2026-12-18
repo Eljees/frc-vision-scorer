@@ -2,7 +2,7 @@
 
 [Compare hardware](RESULTS.md) · [Cameras, jobs and analysis](CONCURRENCY.md) · [Install the launcher](../launcher/README.md) · [Report a result](https://github.com/Paradox2102/frc-vision-scorer/issues/new?template=benchmark.md)
 
-The database is a reviewed directory of [JSON reports](results/). Each report pairs the detected hardware profile with the deployment method, release and raw timings. The launcher shows a same-version example for the selected profile and runtime, preferring an exact GPU name. An example is a measurement on the named machine. It never overrides local settings.
+The database is a reviewed directory of [JSON reports](results/). Each report pairs the detected hardware profile with the deployment method, release and raw timings. The launcher shows same-version medians for the selected profile and runtime, preferring the same GPU model and then the closest CPU count. **Compare hardware benchmarks** opens the offline table for all versions and the paired Curie trials. The launcher and this directory use the same reports and replay calculations. An example is a measurement on the named machine. It never overrides local settings.
 
 ## Measure your machine
 

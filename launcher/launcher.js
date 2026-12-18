@@ -6,7 +6,7 @@ history.replaceState(null, "", "/");
 const buttons = [...document.querySelectorAll("[data-mode]")];
 const credentials = [...document.querySelectorAll("#keys input")];
 const numericFields = ["port", "workers", "jobs", "chunk", "frame_workers"];
-const fields = [...numericFields, "parallel_analysis", "reader", "profile", "runtime"];
+const fields = [...numericFields, "parallel_analysis", "reader", "profile", "runtime", "startup_updates"];
 let data,
   mode,
   plan,
@@ -15,7 +15,6 @@ let data,
   sequence = 0,
   busy = false;
 let state = { running: false, ready: false, task: "" };
-let updateNotice = "";
 
 async function api(action, body = {}) {
   const response = await fetch("/" + action, {
@@ -54,14 +53,14 @@ function element(tag, text, className = "") {
 }
 
 function controls() {
-  const { running, ready, task, port } = state;
+  const { running, ready, task, port, update_notice: updateNotice } = state;
   const blocked = busy || Boolean(task);
   $("updates").disabled = blocked || running || state.updated;
   $("update").disabled = blocked || running || dirty();
   $("update").title = dirty() ? "Save settings before updating" : "";
   $("release").hidden = !state.available && !updateNotice;
   $("notes").hidden = $("update").hidden = !state.available;
-  $("releaseText").textContent = updateNotice;
+  $("releaseText").textContent = updateNotice || "";
   document.querySelector("section").inert = task === "update";
   if (state.available) {
     if (dirty()) $("releaseText").textContent = "Save changes before installing " + state.available;
@@ -69,6 +68,7 @@ function controls() {
     $("notes").href = "https://github.com/Paradox2102/frc-vision-scorer/releases/tag/v" + state.available;
   }
   if (state.updated) {
+    document.querySelector("main").classList.add("updated");
     $("status").textContent = "Update installed";
     $("message").textContent = state.message;
     document.querySelectorAll("main button:not(#quit), input, select").forEach((el) => (el.disabled = true));
@@ -115,6 +115,12 @@ function controls() {
 
 function renderSetup() {
   const { hardware: h, installation, tuning } = plan;
+  $("updateHelp").textContent = {
+    manual: "Use Check for updates when you’re ready.",
+    check: "Check GitHub for a stable release each time this launcher opens.",
+    install:
+      "On opening, update this checkout and its model files to the latest stable release. Reopen after installation.",
+  }[plan.settings.startup_updates];
   const missing = Object.keys(installation.tools).filter((name) => !installation.tools[name]);
   const info = [
     h.reason,
@@ -149,6 +155,111 @@ function renderSetup() {
         ? " (manual choices take priority)"
         : "")
     : "Saved tuning is inactive for these settings.";
+}
+
+function seconds(value) {
+  return value == null ? "—" : value.toFixed(2) + " s";
+}
+
+function provider(value) {
+  return { vast: "Vast.ai", runpod: "RunPod", local: "Local", colab: "Colab", other: "Other" }[value];
+}
+
+function compareHardware() {
+  const tables = $("tables");
+  tables.replaceChildren();
+
+  function table(title, description, columns, rows, selected = -1) {
+    if (!rows.length) return;
+    const scroll = element("div", "", "tableScroll");
+    scroll.tabIndex = 0;
+    const grid = document.createElement("table");
+    grid.setAttribute("aria-label", title);
+    scroll.append(grid);
+    const head = grid.createTHead().insertRow();
+    const body = grid.createTBody();
+    columns.forEach((label, i) => {
+      const th = element("th", label, i === selected ? "selected" : "");
+      th.scope = "col";
+      head.append(th);
+    });
+    for (const values of rows) {
+      const tr = body.insertRow();
+      values.forEach((value, i) => {
+        const cell = element(i ? "td" : "th", value, i === selected ? "selected" : "");
+        if (!i) cell.scope = "row";
+        tr.append(cell);
+      });
+    }
+    tables.append(element("h3", title), element("p", description), scroll);
+  }
+
+  const modes = buttons.map((button) => button.dataset.mode);
+  const presets = [...data.references].sort((a, b) => a.seconds[mode] - b.seconds[mode]);
+  table(
+    "SAM 3 tracking presets",
+    "Median of three runs on a 20 s synthetic clip with one camera at 5, 10 and 15 fps. Sorted by your selected preset, fastest first. Full matches also need decoding, identification and analysis.",
+    ["GPU", "Speed", "Balanced", "Detail", "Runtime", "Host", "CPUs", "Version"],
+    presets.map((r) => [
+      r.gpu.replace(/^NVIDIA (GeForce )?/, ""),
+      ...modes.map((m) => seconds(r.seconds[m])),
+      r.runtime,
+      provider(r.provider),
+      r.cpus,
+      r.version,
+    ]),
+    1 + modes.indexOf(mode),
+  );
+  if (!presets.length) tables.append(element("p", "No valid preset reports in this checkout."));
+
+  const replays = data.replays;
+  table(
+    "Curie QM8 · Analysis and camera workers",
+    "Native Linux, Balanced at 10 fps. Analysis sums two 15 s clips with one worker. Tracking covers the first clip with analysis on. A dash means that worker count has no measured result.",
+    ["GPU", "CPUs", "Analysis off", "Analysis on", "1 worker", "2 workers", "3 workers", "Host"],
+    replays.map((r) => [
+      r.gpu,
+      r.cpus,
+      ...r.analysis.map(seconds),
+      ...r.tracking.map(seconds),
+      provider(r.provider),
+    ]),
+  );
+  table(
+    "Curie QM8 · Two-match queue",
+    "Time to finish both clips with parallel analysis. Workers show actual camera counts on clips B and A with two jobs. Overlap can delay the first result.",
+    ["GPU", "CPUs", "Camera limit", "Workers B / A", "1 job", "2 jobs", "Time saved", "Peak GPU"],
+    replays
+      .filter((r) => r.queue)
+      .map(({ gpu, cpus, queue: q }) => [
+        gpu,
+        cpus,
+        q.limit,
+        q.cameras[1],
+        seconds(q.one),
+        seconds(q.two),
+        (q.saved * 100).toFixed(1) + "%",
+        q.peak.toFixed(1) + " GiB",
+      ]),
+  );
+  table(
+    "Curie QM8 · One-minute clip",
+    "One job with parallel analysis. Time to labels includes every stage. Team assignments varied across runs.",
+    ["GPU", "CPUs", "Workers", "Tracking", "Time to labels", "Peak GPU"],
+    replays.flatMap((r) =>
+      r.minute.map((m) => [
+        r.gpu,
+        r.cpus,
+        m.workers,
+        seconds(m.tracking),
+        seconds(m.labels),
+        m.peak.toFixed(1) + " GiB",
+      ]),
+    ),
+  );
+  if (!replays.length) tables.append(element("p", "No valid replay trials in this checkout."));
+  $("comparison").showModal();
+  $("comparison").scrollTop = 0;
 }
 
 function render() {
@@ -201,12 +312,17 @@ function render() {
     balanced: "Use the standard tracking rate for most matches.",
     detail: "Sample more frames. Processing takes longer and accuracy gains vary.",
   }[mode];
-  const examples = data.references.filter((r) => r.profile === plan.profile && r.runtime === runtime);
-  const example = examples.find((r) => r.gpu === h.gpu) || examples[0];
+  const example = plan.preset_reference;
+  for (const button of buttons) {
+    button.querySelector("small").textContent = example
+      ? seconds(example.seconds[button.dataset.mode])
+      : "";
+  }
   $("timing").hidden = !example;
   if (example) {
-    $("timing").textContent =
-      example.gpu + " · " + example.seconds[mode].toFixed(1) + " s median to track a 20 s synthetic clip on one camera.";
+    const match = example.same_gpu ? "Same GPU model" : "Profile example";
+    const host = [match, example.gpu, provider(example.provider), example.cpus + " CPUs"].join(" · ");
+    $("timing").textContent = host + ". Median for one camera tracking a 20 s synthetic clip.";
   }
   $("reader").options[1].disabled = backend !== "CUDA";
   $("readerText").textContent =
@@ -277,12 +393,7 @@ async function update() {
 }
 
 async function finished(action) {
-  if (action === "updates" || action === "update") {
-    updateNotice = state.updated ? "" : state.message;
-    controls();
-    return;
-  }
-  if (state.updated) return;
+  if (state.updated || action === "updates" || action === "update") return;
   await preview();
   $("results").open = Boolean(state.report.length);
   if (state.report.length || state.message) $("report").scrollIntoView({ block: "nearest" });
@@ -347,7 +458,6 @@ async function run(action) {
       return;
     const cfg = settings();
     const body = { settings: cfg };
-    if (action === "updates" || action === "update") updateNotice = "";
     if (action === "update") body.version = state.available;
     if (action === "save")
       body.keys = Object.fromEntries(credentials.filter((el) => el.value).map((el) => [el.id, el.value]));
@@ -411,6 +521,7 @@ async function init() {
       preview();
     };
   });
+  $("database").onclick = compareHardware;
   $("keys").onsubmit = (e) => e.preventDefault();
   credentials.forEach((input) => {
     input.oninput = () => {
@@ -438,7 +549,8 @@ async function init() {
   })) {
     $(id).onclick = () => run(action);
   }
-  await preview();
+  await update();
+  if (!state.updated) await preview();
   async function poll() {
     if (closed) return;
     try {

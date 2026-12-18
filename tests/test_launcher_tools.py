@@ -472,3 +472,88 @@ def test_concurrency_uses_equal_weight_per_clip():
     assert paired(rows, "1", "analysis_s") == 30
     with pytest.raises(ValueError, match="Missing paired"):
         paired(rows, "0", "analysis_s")
+
+
+@pytest.mark.parametrize(
+    "host,workers,jobs,analysis",
+    [
+        ("3090-native", 1, 1, True),
+        ("3090-docker", 1, 1, True),
+        ("4090-native", 1, 1, True),
+        ("5090-native", 1, 1, True),
+        ("a40-native", 2, 1, True),
+        ("a100-native", 3, 2, True),
+        ("gb10-native", 1, 1, False),
+        ("mi350-native-fixed", 1, 1, False),
+        ("mi350-docker", 1, 1, False),
+    ],
+)
+def test_measured_hosts_resolve_presets_and_concurrency(
+    monkeypatch, tmp_path, host, workers, jobs, analysis
+):
+    from launcher import reports
+
+    # Use the actual CPU and memory quotas, independent of future submissions.
+    directory = tmp_path / "benchmarks/results"
+    directory.mkdir(parents=True)
+    name = f"2026-12-18-{host}.json"
+    (directory / name).write_bytes(
+        (config.ROOT / "benchmarks/results" / name).read_bytes()
+    )
+    [(_, row)] = reports.records(tmp_path)
+    monkeypatch.setattr(reports, "VERSION", row["version"])
+    hw = config.Hardware(**row["hardware"])
+    runtime = Runtime(config.Store(tmp_path, tmp_path / "prefs"), hw)
+    for mode, fps in config.MODES.items():
+        plan = runtime.plan({"runtime": row["runtime"], "mode": mode})
+        ref = plan["preset_reference"]
+        assert ref["gpu"] == hw.gpu and ref["same_gpu"]
+        assert ref["runtime"] == row["runtime"] and ref["profile"] == row["profile"]
+        assert ref["seconds"][mode] == reports.medians(row["tracking"])[mode]
+        assert plan["env"]["SAM3_TRACK_FPS"] == str(fps)
+        assert plan["recommendations"] == {
+            "workers": workers,
+            "jobs": jobs,
+            "parallel_analysis": analysis,
+        }
+
+
+def test_reference_prefers_model_and_never_mixes_runtime_or_release(monkeypatch):
+    from launcher import reports
+
+    monkeypatch.setattr(reports, "VERSION", "2026.1.0.0")
+    hw = config.Hardware("Linux", "x86_64", "NVIDIA RTX 4090", 24576, 12, 64)
+    rows = [
+        row for row in reports.references(config.ROOT) if row["date"] == "2026-12-18"
+    ]
+    native = config.resolve(hw, {}, {})
+    ref = reports.preset_reference(rows, native)
+    assert ref["same_gpu"] and ref["provider"] == "vast"
+    assert ref["seconds"]["balanced"] == 23.8
+    docker = config.resolve(hw, {"runtime": "docker"}, {})
+    ref = reports.preset_reference(rows, docker)
+    assert not ref["same_gpu"] and ref["runtime"] == "docker"
+    assert reports.preset_reference(rows, docker | {"profile": "nvidia-32gb"}) is None
+    monkeypatch.setattr(reports, "VERSION", "2099.1.0.0")
+    assert reports.preset_reference(rows, native) is None
+
+
+def test_replay_examples_include_cpu_quotas_and_admitted_cameras(tmp_path):
+    from launcher.reports import replay_references
+
+    rows = {(r["gpu"], r["cpus"]): r for r in replay_references(config.ROOT)}
+    for cpus in (4, 12):
+        row = rows["RTX 3090", cpus]
+        assert row["tracking"][1:] == [None, None]
+        assert row["analysis"][0] > row["analysis"][1]
+    l40s = rows["L40S", 14]
+    assert l40s["provider"] == "runpod"
+    assert rows["RTX PRO 6000", 31]["provider"] == "vast"
+    assert l40s["queue"]["limit"] == 3
+    assert l40s["queue"]["cameras"] == ["2 / 2", "2 / 2"]
+    assert l40s["tracking"][2] is None
+    assert [r["workers"] for r in rows["RTX PRO 6000", 31]["minute"]] == [1, 2, 3]
+    assert replay_references(tmp_path) == []
+    (tmp_path / "benchmarks").mkdir()
+    (tmp_path / "benchmarks/concurrency.csv").write_text("gpu,cpus\nA40,8\n")
+    assert replay_references(tmp_path) == []

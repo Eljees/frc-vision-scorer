@@ -72,9 +72,9 @@ numbers. Check the job warnings if you see any of the following.
 
 ## Updates and benchmarks
 
-Use **Check for updates** in the launcher or run `./parallax update`. [Versioned releases](docs/releases.md) pair the checkout with a Docker runtime image.
+Use **Check for updates** followed by **Download & install**, or run `./parallax update --install`. To automate future updates, choose **Download & install automatically** under **Updates on startup** and save. This is opt-in for each checkout. Reopen after installation. [Versioned releases](docs/releases.md) pair the checkout with a Docker runtime image.
 
-Compare [Speed, Balanced and Detail](benchmarks/RESULTS.md) on the same short tracking workload. See [when to parallelize cameras, jobs and analysis](benchmarks/CONCURRENCY.md) for real match footage. [Contribute a result](benchmarks/README.md) with a local report. No measurements are uploaded automatically.
+Choose **Compare hardware benchmarks** in the launcher to see [Speed, Balanced and Detail](benchmarks/RESULTS.md) across Vast.ai, RunPod and local systems, even offline. The times beside the presets cover one 20-second synthetic clip. The separate [camera, job and analysis trials](benchmarks/CONCURRENCY.md) use real match footage. [Contribute a result](benchmarks/README.md) with a local report. No measurements are uploaded automatically.
 
 ## What It Does
 
@@ -195,7 +195,7 @@ for the hardware, settings and timing differences.
 
 ## Tests
 
-GitHub Actions runs [CPU regressions](docs/testing.md) on pull requests and pushes to main. It checks field geometry, tracking decisions, team labels, replay scoring, and launcher behavior on small deterministic inputs. Use `./parallax doctor --models` for GPU inference and [a real match](docs/scouting.md#check-the-first-match) for end-to-end validation.
+GitHub Actions runs [CPU regressions](docs/testing.md) on pull requests and pushes to main. Generated frames and scripted predictions exercise geometry, tracking decisions, team labels and scoring. A headless browser tests the launcher against simulated hardware and releases. CI validates the benchmark files and Docker Compose settings without running GPU inference. Use `./parallax doctor --models` for GPU inference and [a real match](docs/scouting.md#check-the-first-match) for end-to-end validation.
 
 ## Project Structure
 
