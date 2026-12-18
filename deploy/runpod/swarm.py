@@ -2551,7 +2551,7 @@ def add_parser(sub) -> None:
     q.add_argument("--yes", action="store_true", help="skip the rent prompt (keys still need --secrets-from-env)")
     q.add_argument("--secrets-from-env", action="store_true")
     q.add_argument("--dry-run", action="store_true", help="print bodies, bundle manifest, cost; create nothing")
-    q.add_argument("--ref", default="main")
+    cli.add_ref_argument(q)
     q.add_argument("--with-vllm", action="store_true", help="also build the ~9 GB vLLM reader venv (default skipped)")
     q.add_argument("--no-judge", action="store_true",
                    help="skip the local Gemma 4 E4B FRC Judge venv/weights and use Cloud Jev instead")

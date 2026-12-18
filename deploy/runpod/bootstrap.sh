@@ -9,8 +9,8 @@
 #   2. uv + deno binaries on the volume (/workspace/tools)
 #   3. /workspace/frc/.venv (Python 3.12) from requirements-runpod*.txt — skipped
 #      when the requirement files' hash matches the last successful install
-#   4. prefetch SAM3 (gated, needs HF_TOKEN in .env) / DINOv3 / EasyOCR weights
-#      into /workspace/cache
+#   4. ensure the person detector is present, then prefetch SAM3 (gated,
+#      needs HF_TOKEN in .env) / DINOv3 / EasyOCR weights into /workspace/cache
 #   4b. vLLM reader venv + reader weights (setup_vllm.sh; SOFT: only tune arm Q
 #      needs it; --no-vllm skips)
 #   4c. Gemma 4 E4B FRC Judge venv + ungated base weights + v3 LoRA adapter
@@ -117,6 +117,8 @@ PY="$FRC_APP/.venv/bin/python"
 
 # ---------------------------------------------------------------- 4. prefetch
 if [ "$PREFETCH" = 1 ]; then
+  step "person detector"
+  "$PY" "$HERE/ensure_person_detector.py"
   step "prefetch model weights into $FRC_CACHE"
   "$PY" - <<'PYEOF' || echo "[bootstrap] WARNING: prefetch had failures (see above); first job will retry the downloads"
 import os, sys, traceback

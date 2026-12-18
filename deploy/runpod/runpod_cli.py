@@ -10,7 +10,7 @@ See deploy/runpod/README.md for the weekend runbook.
     runpod_cli.py status | logs | ssh | restart
     runpod_cli.py tune [--start R0] [--budget-min 8] [--apply R2]
     runpod_cli.py tune --profile-report R1     # GIL top frames + GPU util of a rung
-    runpod_cli.py push [--ref main]            # re-ship code, restart server
+    runpod_cli.py push [--ref REF]             # re-ship code, restart server
     runpod_cli.py secrets                      # re-prompt + install pod .env
     runpod_cli.py pull                         # DB + replays -> data/runpod_pull/<podId>/
     runpod_cli.py stop | terminate             # typed confirmation
@@ -254,7 +254,7 @@ class WeightSpec:
     reader: str         # who loads it (for the manifest)
     required: bool = True
     judge: bool = False  # local FRC Judge only; skipped by `up --no-judge`
-
+    sam2: bool = False   # skipped by `up --no-sam2-fallback`
 
 # Every weight file the DEFAULT config loads (Nov 12 2026), resolved the same
 # way the code does: PROJECT_ROOT-relative in app.py, main-checkout-relative in
@@ -268,7 +268,7 @@ WEIGHTS = (
                "app.py BUMPER_MODEL_PATH (hard-negative bumper detector; preferred over frc_bumpers base)"),
     WeightSpec("runs/train/frc_bumpers_2026cur_v3/weights/best.pt",
                "web/students/paths.py BUMPER_WEIGHTS (window-label student detector)"),
-    WeightSpec("yolo26n.pt", "app.py person detector (person veto / stream prefetch)"),
+    WeightSpec("yolo26n.pt", "person detector (bootstrap downloads it if absent)", required=False),
     WeightSpec("data/teacher/models/s1_digits.pt",
                "window_labels_reader=student_only (S1 digit reader)"),
     WeightSpec("data/teacher/models/s4_embedder.pt",
@@ -277,7 +277,7 @@ WEIGHTS = (
                "web/frc_judge/server.py (Gemma 4 E4B FRC Judge v3 LoRA adapter)", judge=True),
     WeightSpec("checkpoints/sam2.1_hiera_small.pt",
                "tracking_backend=sam2 fallback only (if facebook/sam3 access fails)",
-               required=False),
+               required=False, sam2=True),
 )
 # Event state the server keeps as files in web/uploads (calibrations, camera
 # layouts, zones, season overrides, clock-scan cache). Diagnostics, detection
@@ -343,7 +343,8 @@ def filtered_code_tar(ref: str, repo: Path = REPO) -> tuple[bytes, list]:
 def weights_manifest(main: Path, include_optional: bool = True, include_judge: bool = True) -> list:
     rows = []
     for w in WEIGHTS:
-        if not w.required and not include_optional:
+        # --no-sam2-fallback should still ship a cached person detector.
+        if w.sam2 and not include_optional:
             continue
         if w.judge and not include_judge:
             continue
@@ -872,8 +873,12 @@ def cmd_vast_offers(args) -> int:
     return 0
 
 
+def add_ref_argument(ap):
+    ap.add_argument("--ref", help="git ref to ship (default main, or HEAD on a detached checkout)")
+
+
 def _common_bundle_flags(ap):
-    ap.add_argument("--ref", default="main", help="git ref to ship (default main)")
+    add_ref_argument(ap)
     ap.add_argument("--no-db", action="store_true",
                     help="start the pod with no frc_scorer.db and no event state (fresh)")
     ap.add_argument("--no-sam2-fallback", action="store_true",
@@ -1955,7 +1960,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_up)
 
     p = sub.add_parser("push", help="re-ship code from a git ref and restart the server")
-    p.add_argument("--ref", default="main")
+    add_ref_argument(p)
     p.add_argument("--with-weights", action="store_true", help="re-ship the weights manifest too")
     p.add_argument("--bootstrap", action="store_true", help="re-run bootstrap.sh (deps changed)")
     p.add_argument("--force", action="store_true", help="even if a job is running")
@@ -2055,10 +2060,19 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def main(argv=None) -> int:
+def parse_args(argv=None) -> argparse.Namespace:
     args = build_parser().parse_args(argv)
+    if hasattr(args, "ref") and args.ref is None:
+        # A clone of a release tag has no local main. Keep the main default
+        # on named branches so a feature branch is never deployed implicitly.
+        args.ref = "main" if git("branch", "--show-current") else "HEAD"
     if getattr(args, "command", None) and args.command[:1] == ["--"]:
         args.command = args.command[1:]
+    return args
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
     return args.fn(args)
 
 

@@ -36,7 +36,15 @@ The [test selection](../tests/cpu.sh) excludes one constructor integration test 
 
 ## Server startup
 
-Run `.venv/bin/python -m pytest tests/test_app_startup.py` with the full dependencies. On a fresh A40 and A100, the first frame export and tracking workers could race while importing Torchvision, causing a fallback to Kalman. This test starts a clean interpreter and checks that Torchvision operators are available before any job begins.
+The native `./parallax install` includes pytest. For an older or manually created
+environment missing pytest, run `uv pip install --python .venv/bin/python pytest==8.4.2`.
+Then run the startup check with the full dependencies.
+
+```bash
+.venv/bin/python -m pytest tests/test_app_startup.py
+```
+
+On a fresh A40 and A100, the first frame export and tracking workers could race while importing Torchvision, causing a fallback to Kalman. This test starts a clean interpreter and checks that Torchvision operators are available before any job begins.
 
 ## Checks that need hardware
 

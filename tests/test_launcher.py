@@ -654,6 +654,9 @@ def test_fresh_and_interrupted_install(store, monkeypatch, backend):
     directory = store.root / ".venv"
     directory.mkdir()
     args = next(steps)[1]
+    pytest_pin = next(line for line in (ROOT / "tests/requirements-ci.txt").read_text().splitlines()
+                      if line.startswith("pytest=="))
+    assert pytest_pin in args
     assert ("deploy/mac/requirements-mac-overrides.txt" in args) == (backend == "MPS")
     assert ("rocm7.1" in Path(args[-1]).read_text()) == (backend == "ROCm")
     assert "cu128" in pins.read_text()

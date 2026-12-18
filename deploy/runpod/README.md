@@ -6,7 +6,7 @@ that fits. Everything here is driven by `deploy/runpod/runpod_cli.py` (stdlib
 Python; run it from the main checkout):
 
 ```bash
-alias rp='.venv/bin/python deploy/runpod/runpod_cli.py'
+alias rp='python3.12 deploy/runpod/runpod_cli.py'
 ```
 
 The CLI reads `RUNPOD_API` from the main checkout's `.env`. That key never
@@ -49,12 +49,18 @@ pipeline yet; `tune` is what measures it.
 
 ## 2. Bring it up
 
+The dry run reads `HF_TOKEN` and `TBA_API_KEY` from the local `.env` and
+prints masked values. Keep the output private.
+
 ```bash
-rp up --dry-run --secrets-from-env        # exact API body + bundle manifest; creates NOTHING
+rp up --dry-run --no-vllm                # preview the request and bundle without renting
 rp up --gpu "NVIDIA H100 80GB HBM3" --gpu "NVIDIA H100 PCIe"    # interactive
-rp up --gpu "NVIDIA H100 80GB HBM3" --yes  # non-interactive: secrets from local .env, no prompts
 rp up --no-judge --no-vllm               # no local FRC Judge (bumper reads use cloud Jev); skip the vLLM reader (~7 min)
 ```
+
+`up`, `push` and `swarm up` ship `HEAD` from a detached checkout such as a
+release tag. On a named branch they default to `main`. Use `--ref` to choose
+another commit. The CLI warns about uncommitted edits and ships committed code only.
 
 `up` will:
 
@@ -66,8 +72,7 @@ rp up --no-judge --no-vllm               # no local FRC Judge (bumper reads use 
    reuses it (and offers to start it if it is stopped).
 2. **Wait for SSH** on the public IP/port.
 3. **Ship the bundle** (tar over ssh into `/workspace/frc`): `git archive` of
-   `web/ src/ data/field/ pyproject.toml deploy/runpod/` from `--ref` (default
-   `main`, committed content only; it warns when the tree is dirty), minus
+   `web/ data/field/ pyproject.toml deploy/runpod/` from the selected ref, minus
    uploads, replays, logs, the 35 MB field CAD file and docs screenshots. Also
    ships the weights below, the event state from `web/uploads` (calibrations,
    camera layouts, zones, season overrides, clock-scan cache), and a
@@ -102,12 +107,14 @@ Weights manifest (from the main checkout, never LFS pointers):
 | runs/train/hub_zone_yolo26s_2026cur_v2/weights/best.pt | 20 MB | app.py MODEL_PATH |
 | runs/train/frc_bumpers_equipment_hardneg/weights/best.pt | 52 MB | app.py BUMPER_MODEL_PATH |
 | runs/train/frc_bumpers_2026cur_v3/weights/best.pt | 52 MB | window-label student detector |
-| yolo26n.pt | 6 MB | person detector |
+| yolo26n.pt | 5.5 MB | person detector, bundled if cached |
 | data/teacher/models/s1_digits.pt | 48 MB | window_labels_reader=student_only |
 | data/teacher/models/s4_embedder.pt | 44 MB | robot_embedder=s4 |
 | checkpoints/sam2.1_hiera_small.pt | 184 MB | tracking_backend=sam2 fallback only (`--no-sam2-fallback`) |
 
-SAM3 itself comes from Hugging Face on the pod.
+On a fresh checkout the pod downloads `yolo26n.pt` from the pinned Ultralytics
+release on GitHub and verifies its SHA-256 before use. With `--no-prefetch`,
+supply the file yourself. SAM3 itself comes from Hugging Face on the pod.
 
 ## 3. Use it
 
@@ -116,14 +123,14 @@ rp tunnel --reconnect      # http://localhost:8014 -> pod :8004 (your local :800
 ```
 
 Browse to http://localhost:8014, load the event, and process matches exactly
-as you do locally (YouTube URL or upload). The app has **no auth**, so it is
-never exposed on RunPod's public HTTP proxy. The tunnel is the only way in.
+as you do locally (YouTube URL or upload). The app has **no auth**.
+`serve.sh` defaults to `FRC_HOST=127.0.0.1`. Keep it on loopback and use SSH.
 
 ```bash
 rp status                  # pod state, $/h, uptime cost, GPU util/VRAM, server, active job
 rp logs -f                 # server log
 rp restart                 # refuses while a job runs (--force to override)
-rp push                    # re-ship main (code only) + restart; --bootstrap if deps changed
+rp push                    # re-ship code and restart; --bootstrap if deps changed
 rp secrets                 # re-enter secrets (+ --cookies FILE, --restart)
 rp ssh                     # shell; `rp ssh -- nvidia-smi` for one command
 ```

@@ -39,10 +39,23 @@ def test_manifest_without_adapter_fails_by_default(tmp_path):
 
 def test_manifest_skips_adapter_with_no_judge(tmp_path):
     main = _fake_checkout(tmp_path, with_judge=False)
+    (main / "yolo26n.pt").write_bytes(b"\0" * 8192)
+    fallback = main / "checkpoints/sam2.1_hiera_small.pt"
+    fallback.parent.mkdir()
+    fallback.write_bytes(b"\0" * 8192)
     rows = cli.weights_manifest(main, include_optional=False, include_judge=False)
     names = {rel for _, rel, _ in rows}
     assert "data/teacher/models/frc_judge_e4b_v3.tar" not in names
+    assert "checkpoints/sam2.1_hiera_small.pt" not in names
     assert "yolo26n.pt" in names
+
+
+def test_manifest_allows_uncached_person_detector_but_rejects_pointers(tmp_path):
+    main = _fake_checkout(tmp_path, with_judge=True)
+    assert "yolo26n.pt" not in {rel for _, rel, _ in cli.weights_manifest(main)}
+    (main / "yolo26n.pt").write_text("version https://git-lfs.github.com/spec/v1\n")
+    with pytest.raises(SystemExit, match="git-LFS pointer"):
+        cli.weights_manifest(main)
 
 
 def test_manifest_ships_adapter_when_judge_is_on(tmp_path):

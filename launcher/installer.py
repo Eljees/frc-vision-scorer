@@ -12,6 +12,7 @@ REQ = Path("deploy/runpod")
 COMPOSE = ["docker", "compose", "-f", "compose.yaml"]
 MARKER = ".parallax-installing"
 STAMP = ".parallax-requirements"
+NATIVE_TOOLS = ("wheel", "pytest==8.4.2")
 
 
 def wheel_source(backend, arch):
@@ -37,6 +38,8 @@ def requirements(python, backend):
 
 def fingerprint(root, python, backend, arch):
     digest = hashlib.sha256(wheel_source(backend, arch).encode())
+    if python == APP:
+        digest.update("\n".join(NATIVE_TOOLS).encode())
     for path in requirements(python, backend):
         if (root / path).is_file():
             digest.update((root / path).read_bytes())
@@ -160,7 +163,7 @@ def install_steps(root, backend, local, *, arch=None, repair=False):
                 base += ["--override", str(sources[3])]
             # SAM is built without isolation, so the wheel build command must
             # be available in the new environment.
-            yield "Install tracking dependencies", [*base, "wheel", "-r", str(pins)]
+            yield "Install tracking dependencies", [*base, *NATIVE_TOOLS, "-r", str(pins)]
             yield (
                 "Remove GUI OpenCV",
                 ["uv", "pip", "uninstall", "--python", str(python), "opencv-python"],

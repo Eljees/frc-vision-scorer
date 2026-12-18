@@ -150,9 +150,21 @@ and supply `JEV_TYPESAFE_API_TOKEN` if you want hosted Jev instead.
 The [deployment CLI](../deploy/runpod/README.md) ships code, weights and selected
 credentials to the server. It prompts for server keys unless you opt into
 `--secrets-from-env`. Keep `RUNPOD_API` and `VASTAI_API` on your own machine.
+By default the bundle includes your scorer database and saved event settings.
+For a single GPU, pass `--no-db` to leave those files behind.
+
+From a release tag, the CLI ships the checked-out commit. On a named branch it
+ships `main` unless you specify `--ref`. If you haven't run a match locally,
+the server downloads and verifies the missing `yolo26n.pt` person detector
+from the Ultralytics release on GitHub.
+
+For the dry run, set `TBA_API_KEY` and `HF_TOKEN` in the checkout's `.env`.
+Keys saved only in the launcher are separate. The preview checks the bundle
+without verifying model access. Keep its output private.
 
 ```bash
 alias rp='python3.12 deploy/runpod/runpod_cli.py'
+rp up --dry-run --no-vllm                          # preview the bundle without renting
 ```
 
 Expose only SSH and use `rp tunnel --reconnect` to reach the app at
@@ -196,8 +208,9 @@ any Ubuntu/Debian x86_64 machine with root and an NVIDIA driver for CUDA 12.8:
    default setup. Run `git lfs pull` if the weights are small pointer files.
 3. Run `bash deploy/runpod/bootstrap.sh --no-vllm`. It installs packages and
    the Python environment, prefetches SAM 3 and the other downloads, and
-   starts the app on port 8004 (log in `$FRC_WS/logs/server.log`).
-4. Reach it with `ssh -N -L 8014:localhost:8004 user@host`. Use
+   starts the app on `127.0.0.1:8004` by default (log in `$FRC_WS/logs/server.log`).
+   The app has no login. Keep `FRC_HOST` on loopback and expose only SSH.
+4. Reach it with `ssh -N -L 127.0.0.1:8014:127.0.0.1:8004 user@host`. Use
    `bash deploy/runpod/serve.sh stop` on the server to stop the app.
 
 ### A whole past event on a swarm
@@ -240,6 +253,6 @@ per-job override. See the [generated reference](settings.md) for defaults, limit
 | `SAM3_TRACK_FPS` | Tracking frame rate; the main speed-vs-quality trade-off. |
 | `ROBOT_EMBEDDER` | `s4` (our embedder, default) or `dinov3`. |
 | `AUTO_CALIB_ON_LOAD` | `1` (default) calibrates automatically when an event loads. |
-| `FRC_HOST` | Native server bind address. Set to `127.0.0.1` for local use. The default `0.0.0.0` listens on all interfaces. Docker publishes the port only on host loopback. |
+| `FRC_HOST` | Running `web/app.py` directly listens on all interfaces by default. Set `127.0.0.1` for local use. The remote `serve.sh` defaults to loopback. Docker publishes the port only on host loopback. |
 | `FRC_PORT` | Web server port (default 8004). |
 | `ANNOUNCER` | `1` by default. Set `0` to skip local audio transcription and notes. |
