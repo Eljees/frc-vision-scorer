@@ -457,13 +457,15 @@ class JevSession(ClefSession):
     concurrency and counters; ``stats()`` / ``summary_line()`` unchanged).
 
     Single-frame only: a multi-frame list item is read from its newest crop
-    (clef_multiframe is ignored for jev). There is no quota code to latch on:
-    429s are retried (honouring retry-after); 401/403 latch the session off."""
+    (clef_multiframe is ignored for jev). 402 (no API credits) and 401/403
+    latch the session off; 429s are retried (honouring retry-after)."""
 
     name = "jev"
     label = "Jev"
     vendor = "TypeSafe"
     auth_hint = "JEV_TYPESAFE_API_TOKEN"
+    quota_text = ("account has no API credits: add credits at "
+                  "https://console.typesafe.ai/settings/billing")
 
     def __init__(self, model_key: str = DEFAULT_MODEL, *, token: Optional[str] = None,
                  tentative_min_p: Optional[float] = None, **kw):
@@ -538,7 +540,7 @@ class JevSession(ClefSession):
         return jev_estimate_tokens(payload, image_wh)
 
     def _is_quota(self, status, text) -> bool:
-        return False
+        return status == 402
 
     def _read_multi(self, crops, meta, red, blue, expected, options, roster_alliance):
         return self._read_single(crops[0], red, blue, expected, options, roster_alliance)

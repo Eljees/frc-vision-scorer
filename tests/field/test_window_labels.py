@@ -421,6 +421,25 @@ def test_lineup_pass_errors_keep_the_digit_labels():
     assert res["segments"] is not None
 
 
+def test_reader_switched_off_in_the_lineup_pass_keeps_the_digit_labels():
+    """No credits (402) switches the Jev session off on its first answer."""
+    frames = _lineup_frames()
+    s = _lineup_session(frames, who_p={"B": 0.9})
+    ask = s.ask
+
+    def ask_until_lineup(items, question):
+        if question != "who":
+            return ask(items, question)
+        s.available, s.disabled_reason = False, "no API credits"
+        return [{"error": "no API credits"} for _ in items]
+
+    s.ask = ask_until_lineup
+    res = _run(frames, s, seed=1)
+    assert res["aborted"] is None and not s.available
+    assert "no API credits" in res["stats"]["lineup_failed"]
+    assert res["stats"]["digit_named"] == 8 and res["stats"]["lineup_named"] == 0
+
+
 def test_lineup_pass_user_stop_still_aborts():
     frames = _lineup_frames()
     params_box = {}

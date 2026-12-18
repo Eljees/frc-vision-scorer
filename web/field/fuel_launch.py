@@ -624,8 +624,9 @@ class FuelLaunchDetector:
             return
         try:
             import torch
+            from web.device import best_device
             from web.field.fuel_launch_net import make_launch_net
-            dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            dev = torch.device(best_device())
             ckpt = torch.load(str(p), map_location=dev, weights_only=True)
             model = make_launch_net().to(dev)
             model.load_state_dict(ckpt["state_dict"])

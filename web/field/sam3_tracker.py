@@ -72,6 +72,7 @@ from __future__ import annotations
 import concurrent.futures
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -79,7 +80,13 @@ from typing import Any
 
 import numpy as np
 
+from web.device import best_device, gpu_memory_used_gib
+from web.field import sam3_mps
 from web.field.mask_tracker import MaskFieldTracker
+
+# A Mac has an Apple GPU only. This must run before the first `import sam3`.
+if sys.platform == "darwin":
+    sam3_mps.install()
 
 # Frames per SAM3 session window. ~14 MB GPU/frame: 200 frames ≈ 2.8 GB video
 # residency, leaving headroom for the model and a co-resident vLLM reader.
@@ -605,9 +612,10 @@ def _make_threaded_loader(orig: Any, workers: int) -> Any:
         ):
             images[n] = img
         if not offload_video_to_cpu:
-            images = images.cuda()
-            img_mean = img_mean.cuda()
-            img_std = img_std.cuda()
+            gpu = best_device()
+            images = images.to(gpu)
+            img_mean = img_mean.to(gpu)
+            img_std = img_std.to(gpu)
         images -= img_mean
         images /= img_std
         return images, video_height, video_width
@@ -1069,10 +1077,9 @@ class Sam3PredictorAdapter:
             open_s = chunk.get("open_s")
             open_note = f" open={open_s:.2f}s" if open_s is not None else ""
             try:
-                import torch
-                if torch.cuda.is_available():
-                    alloc = torch.cuda.memory_allocated() / 2**30
-                    reserved = torch.cuda.memory_reserved() / 2**30
+                used = gpu_memory_used_gib()
+                if used is not None:
+                    alloc, reserved = used
                     print(f"  [SAM3] chunk closed [{chunk['lo']},{chunk['hi']}) "
                           f"VRAM allocated={alloc:.2f}GiB reserved={reserved:.2f}GiB"
                           f"{open_note}{refused_note}")
@@ -1243,8 +1250,11 @@ class Sam3FieldTracker(MaskFieldTracker):
         frame_load_workers: int = 0,
         reseed_max_age: int | None = None,
     ) -> None:
-        if device != "cuda":
-            raise RuntimeError("SAM 3 video model currently requires CUDA")
+        if device not in ("cuda", "mps"):
+            raise RuntimeError("SAM 3 video model needs CUDA or an Apple GPU")
+        if device == "mps" and multiplex:
+            raise RuntimeError("SAM 3.1 (the sam3_multiplex knob) needs CUDA; "
+                               "turn the knob off to run base SAM 3 on an Apple GPU")
 
         if predictor is None:
             if not checkpoint:

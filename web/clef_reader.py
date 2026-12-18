@@ -530,6 +530,8 @@ class ClefSession:
     label = "Clef"
     vendor = "Workers AI"
     auth_hint = "CLOUDFLARE_API_TOKEN / Workers AI permission"
+    # What follows ``vendor`` when ``_is_quota`` latches the session off.
+    quota_text = "quota exhausted"
 
     def __init__(self, model_key: str = DEFAULT_MODEL, *,
                  account: Optional[str] = None, token: Optional[str] = None,
@@ -689,10 +691,10 @@ class ClefSession:
                 msg = f"HTTP {status}: {self._redact((text or '')[:300])}"
                 if self._is_quota(status, text):
                     self._bump("quota_errors")
-                    self._latch("quota", f"{self.vendor} quota exhausted",
-                                f"[{self.name}] {self.vendor} quota exhausted — reads "
-                                "disabled for this job")
-                    raise ClefQuotaExhausted(f"{self.vendor} quota exhausted ({msg})")
+                    reason = f"{self.vendor} {self.quota_text}"
+                    self._latch("quota", reason,
+                                f"[{self.name}] {reason} — reads disabled for this job")
+                    raise ClefQuotaExhausted(f"{reason} ({msg})")
                 if status in (401, 403):
                     self._bump("auth_errors")
                     self._latch("auth", f"{self.vendor} auth failed (HTTP {status})",

@@ -16,6 +16,9 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 # segmentation-head 3x3 conv at 288x288 takes 641 ms vs 3.9 ms with this set, and
 # SAM 3 tracking ran 3.70 -> 0.65 s/frame. setdefault so an explicit value wins.
 os.environ.setdefault("PYTORCH_MIOPEN_SUGGEST_NHWC", "0")
+# Apple GPU only: run an op that has no Metal kernel on the CPU in place of an
+# error. torch reads it when it is imported.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 # ultralytics/__init__.py sets OMP_NUM_THREADS=1 when unset, pinning torch's CPU
 # ops to one thread for the whole server; seed it (cgroup-aware) first.
 import sys  # noqa: E402
@@ -159,6 +162,8 @@ from web.field.process_views import EXTRA_GPU_GIB, ViewProcess, ViewRequest, pro
 from web.field.parallel_views import call_on_cuda_stream, serialized
 from web import video_io
 from web.analysis_prefetch import MISS as _PREFETCH_MISS, read_sampled_frame
+from web.device import (best_device, gpu_free_total_bytes, gpu_memory_used_gib,
+                        keep_tracker_state_on_gpu, place_detector, release_gpu_cache)
 from web.field.hard_negatives import HardNegativeLogger
 from web.field.detection_archive import DetectionArchive
 from web.field.hardneg_miner import mine_hard_negatives
@@ -2320,7 +2325,7 @@ class InferenceJob:
         return detector
 
     def _load_detectors(self):
-        self.model = YOLO(str(MODEL_PATH))
+        self.model = place_detector(YOLO(str(MODEL_PATH)))
         self.main_det_imgsz = _infer_det_imgsz(MODEL_PATH, "FRC_MAIN_DET_IMGSZ")
         self.bumper_model = None
         self.det_schema = None
@@ -2331,7 +2336,7 @@ class InferenceJob:
                 # fuel/hub/robot and red/blue bumper detection.
                 self.bumper_model = self.model
             else:
-                self.bumper_model = YOLO(str(BUMPER_MODEL_PATH))
+                self.bumper_model = place_detector(YOLO(str(BUMPER_MODEL_PATH)))
             self.det_schema = DetectionSchema.from_names(self.bumper_model.names)
             self.bumper_class_names = dict(self.bumper_model.names)
             print(
@@ -2354,7 +2359,7 @@ class InferenceJob:
             if CORNER_MODEL_PATH.resolve() == MODEL_PATH.resolve():
                 self.corner_model = self.model
             else:
-                self.corner_model = YOLO(str(CORNER_MODEL_PATH))
+                self.corner_model = place_detector(YOLO(str(CORNER_MODEL_PATH)))
             self.corner_det_schema = DetectionSchema.from_names(self.corner_model.names)
             self.corner_det_imgsz = _infer_det_imgsz(
                 CORNER_MODEL_PATH, "FRC_CORNER_DET_IMGSZ"
@@ -2375,7 +2380,7 @@ class InferenceJob:
         # Person detector for occlusion reasoning (run per processed frame, classes=[0]).
         # Absolute path so it doesn't depend on CWD (a bare name would trigger a
         # hub auto-download attempt for a non-existent release).
-        self.person_model = YOLO(str(PROJECT_ROOT / "yolo26n.pt"))
+        self.person_model = place_detector(YOLO(str(PROJECT_ROOT / "yolo26n.pt")))
 
     def extract_team_numbers(self, frame: np.ndarray) -> None:
         """Extract team numbers from scoreboard using OCR on early frame"""
@@ -3492,9 +3497,9 @@ class InferenceJob:
                 # Private instances (same weights, same call kwargs as the
                 # loop): the SAM thread's detect_fn is using the job's own
                 # person_model concurrently.
-                main_m = YOLO(str(MODEL_PATH))
+                main_m = place_detector(YOLO(str(MODEL_PATH)))
                 main_imgsz = getattr(self, "main_det_imgsz", None)
-                person_m = YOLO(str(PROJECT_ROOT / "yolo26n.pt"))
+                person_m = place_detector(YOLO(str(PROJECT_ROOT / "yolo26n.pt")))
 
                 def main_det(overhead):
                     res = _predict_det(
@@ -8054,7 +8059,7 @@ class InferenceJob:
                 import gc
                 import torch
                 gc.collect()
-                torch.cuda.empty_cache()
+                release_gpu_cache()
                 if torch.cuda.is_available():
                     _left = (f" (this job still holds {torch.cuda.memory_allocated() / 2**30:.2f} GiB, "
                              f"{torch.cuda.mem_get_info()[0] / 2**30:.1f} GB free)")
@@ -8062,6 +8067,20 @@ class InferenceJob:
                 pass
             _sam_phase_lock.release()
             print(f"  [{getattr(self, 'tracker_tag', 'SAM')}] SAM phase lock released{_left}")
+
+    def _release_tracker_memory(self) -> None:
+        """Mac only: return SAM's cached blocks once the tracker is dropped. The
+        CPU and GPU share one memory there, so a cache the GPU keeps through the
+        analysis loop is taken from the loop itself."""
+        if best_device() != "mps":
+            return
+        import gc
+        gc.collect()
+        before = gpu_memory_used_gib()
+        release_gpu_cache()
+        after = gpu_memory_used_gib()
+        print(f"  [{getattr(self, 'tracker_tag', 'SAM')}] tracking done: GPU memory held "
+              f"{before[1]:.2f} -> {after[1]:.2f} GiB")
 
     def _release_gpu(self) -> None:
         """End of job (``_run_job_serialized``'s finally, after process_video
@@ -8098,10 +8117,9 @@ class InferenceJob:
         try:
             import gc
             gc.collect()
-            if torch_mod is not None and torch_mod.cuda.is_available():
-                torch_mod.cuda.empty_cache()
-                alloc = torch_mod.cuda.memory_allocated() / 2**30
-                reserved = torch_mod.cuda.memory_reserved() / 2**30
+            if torch_mod is not None and best_device() != "cpu":
+                release_gpu_cache()
+                alloc, reserved = gpu_memory_used_gib()
                 print(f"  [gpu] job {getattr(self, 'job_id', '?')} end: "
                       f"allocated={alloc:.2f}GiB reserved={reserved:.2f}GiB")
         except Exception:
@@ -11320,7 +11338,7 @@ class InferenceJob:
                 try:
                     import torch
                     
-                    device = "cuda" if torch.cuda.is_available() else "cpu"
+                    device = best_device()
                     # SAM 3.1 weights load only with the sam3_multiplex knob;
                     # production runs the base SAM3 model (tracker_tag).
                     backend_label = (
@@ -11397,16 +11415,18 @@ class InferenceJob:
                         if self.target_tracking_fps is not None
                         else self.config.sam3_track_fps
                     )
-                    if device == "cuda":
+                    if device != "cpu":
                         try:
-                            free_mem_bytes, total_mem_bytes = torch.cuda.mem_get_info(0)
+                            free_mem_bytes, total_mem_bytes = gpu_free_total_bytes(device)
                             free_vram_gb = free_mem_bytes / (1024 ** 3)
                             total_vram_gb = total_mem_bytes / (1024 ** 3)
                             print(f"  [{self.tracker_tag}] GPU VRAM: {free_vram_gb:.2f} GB free of {total_vram_gb:.2f} GB total")
                             _min_free = float(os.environ.get("SAM3_STATE_GPU_MIN_FREE_GB", "16"))
-                            if free_vram_gb >= _min_free:
+                            if keep_tracker_state_on_gpu(device, free_mem_bytes, _min_free):
                                 offload_st = False
-                                print(f"  [{self.tracker_tag}] Free VRAM >= {_min_free:g}GB: keeping tracker state on GPU.")
+                                _why = ("CPU and GPU share one memory" if device == "mps"
+                                        else f"Free VRAM >= {_min_free:g}GB")
+                                print(f"  [{self.tracker_tag}] {_why}: keeping tracker state on GPU.")
                             else:
                                 print(f"  [{self.tracker_tag}] Free VRAM < {_min_free:g}GB: offloading tracker state to CPU.")
                         except Exception as e:
@@ -12535,6 +12555,7 @@ class InferenceJob:
                 # the cache release in _release_sam_phase returns the predictor's
                 # VRAM too and that job's free-VRAM probe sees it.
                 self._release_sam_phase()
+                self._release_tracker_memory()
 
                 if self.config.hardneg_mine:
                     try:
@@ -18444,13 +18465,13 @@ async def detect_robots(request: Request):
     if not frames_b64:
         return JSONResponse(status_code=400, content={"error": "No frames provided"})
 
-    model = YOLO(str(MODEL_PATH))
+    model = place_detector(YOLO(str(MODEL_PATH)))
     det_imgsz = _infer_det_imgsz(MODEL_PATH, "FRC_MAIN_DET_IMGSZ")
     if BUMPER_MODEL_PATH.exists():
         bumper_model = (
             model
             if BUMPER_MODEL_PATH.resolve() == MODEL_PATH.resolve()
-            else YOLO(str(BUMPER_MODEL_PATH))
+            else place_detector(YOLO(str(BUMPER_MODEL_PATH)))
         )
     else:
         bumper_model = None
@@ -19636,6 +19657,13 @@ app.add_middleware(NoCacheMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+def _server_address() -> tuple[str, int]:
+    """Where the server listens. The app has no login, so set FRC_HOST=127.0.0.1
+    on a machine that joins networks you do not control."""
+    return os.environ.get("FRC_HOST") or "0.0.0.0", int(os.environ.get("FRC_PORT", "8004"))
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("FRC_PORT", "8004")))
+    _host, _port = _server_address()
+    uvicorn.run(app, host=_host, port=_port)

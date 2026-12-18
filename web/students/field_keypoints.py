@@ -27,6 +27,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from web.device import best_device
 from web.field.keypoints_2026 import NUM_KEYPOINTS_2026
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -180,7 +181,7 @@ class FieldKeypointDetector:
         half: bool = True,
     ):
         self.ckpt_path = Path(ckpt_path)
-        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self.device = torch.device(device or best_device())
         self.half = bool(half and self.device.type == "cuda")
 
         ckpt = torch.load(self.ckpt_path, map_location="cpu", weights_only=False)

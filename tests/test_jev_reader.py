@@ -299,6 +299,41 @@ def test_auth_failure_latches(monkeypatch, status):
     assert len(fake.calls) <= 3 and "TypeSafe" in logs[0]
 
 
+# The body Jev really sends when the account has no credits (2026-12-15).
+NO_CREDITS = (402, json.dumps({"detail": {
+    "error_type": "billing_error",
+    "message": "Your organization has no available TypeSafe API credits."}}))
+BILLING_URL = "https://console.typesafe.ai/settings/billing"
+
+
+def test_no_credits_stops_the_calls_and_says_where_to_add_them(monkeypatch):
+    """Every read of a whole match failed on 402 with nothing but an error count."""
+    fake = _install(monkeypatch, FakeJev(NO_CREDITS))
+    logs = []
+    s = _session(log_fn=logs.append, concurrency=1)
+    for _ in range(5):
+        out = s.read_bumpers([_jpeg_b64()], RED, BLUE, ["blue"])
+        assert out[0]["team_number"] is None and "no API credits" in out[0]["error"]
+    assert len(fake.calls) == 1
+    assert not s.available and s.disabled_kind == "quota" and s.stats()["quota_errors"] == 1
+    assert len(logs) == 1 and "no API credits" in logs[0] and BILLING_URL in logs[0]
+
+
+def test_no_credits_warns_the_ui_once_with_the_cause(monkeypatch):
+    _install(monkeypatch, FakeJev(NO_CREDITS))
+    job = app_module.InferenceJob.__new__(app_module.InferenceJob)
+    job.websocket = _WS()
+    job._websocket_send_lock = asyncio.Lock()
+    job.vlm_status = {}
+    job._clef_session = _session()
+    for _ in range(2):
+        job._clef_session.read_bumpers([_jpeg_b64()], RED, BLUE, ["blue"])
+        asyncio.run(job._maybe_warn_clef_unavailable())
+    warns = [m for m in job.websocket.messages if m.get("type") == "degradation_warning"]
+    assert len(warns) == 1 and warns[0]["component"] == "jev"
+    assert "no API credits" in warns[0]["message"] and BILLING_URL in warns[0]["message"]
+
+
 def test_429_is_retried(monkeypatch):
     fake = _install(monkeypatch, FakeJev((429, "slow down"),
                                          _ok(_answers({"4786": 0.9, "unreadable": 0.1}))))
