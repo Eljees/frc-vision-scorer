@@ -91,6 +91,7 @@ from web.job_config import (
     FRAME_KNOB_REF_FPS, JobConfig, scale_accel_noise, scale_alpha, scale_decay,
     scale_frames, scale_step)
 from web.env_compat import sam3_env
+from web.version import VERSION as PARALLAX_VERSION
 from web.ytdlp_cookies import with_cookies as with_ytdlp_cookies
 from web import clef_reader
 from web import jev_reader
@@ -1516,7 +1517,7 @@ HUB_DISTANCE_MED_CONF = 300   # px
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
-app = FastAPI(title="Parallax")
+app = FastAPI(title="Parallax", version=PARALLAX_VERSION)
 
 # Global state for inference jobs
 jobs: Dict[str, "InferenceJob"] = {}

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Parallax Launcher</title>
+    <link rel="stylesheet" href="/launcher.css" />
+    <script src="/launcher.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><img src="/logo.svg" alt="Parallax" /> Launcher</div>
+        <div><small id="version"></small><button id="quit" class="quiet" hidden>Quit launcher</button></div>
+      </header>
+      <section>
+        <aside>
+          <img id="field" src="/field.jpg" alt="Robots tracked at San Diego Qualification 14" />
+          <h2 id="device">Detecting hardware…</h2>
+          <dl id="facts"></dl>
+          <div id="evidence">
+            <div class="line">
+              <label for="profile">Hardware profile</label>
+              <button id="rescan" class="quiet">Rescan</button>
+            </div>
+            <select id="profile"></select>
+            <p id="profileInfo"></p>
+          </div>
+          <details>
+            <summary>Hardware &amp; dependencies</summary>
+            <div id="setupInfo"></div>
+            <button id="repair" hidden>Repair dependencies</button>
+          </details>
+          <div class="tools">
+            <button id="check">Run diagnostics</button>
+            <button id="install">Install</button>
+            <button id="models">Test models</button>
+            <button id="benchmark">Benchmark</button>
+          </div>
+        </aside>
+        <article>
+          <h1>Launch settings</h1>
+          <p id="description"></p>
+          <div class="runtime">
+            <label for="runtime">Launch method</label>
+            <select id="runtime" aria-describedby="runtimeText">
+              <option value="native">Native</option>
+              <option value="docker">Docker</option>
+            </select>
+            <p id="runtimeText"></p>
+          </div>
+          <fieldset>
+            <legend>
+              What matters most?<small>SAM 3 · <span id="rate"></span></small>
+            </legend>
+            <div class="switch">
+              <button data-mode="speed">Speed</button>
+              <button data-mode="balanced">Balanced</button>
+              <button data-mode="detail">Detail</button>
+            </div>
+            <p id="modeText"></p>
+          </fieldset>
+          <label for="reader">Team identification</label>
+          <select id="reader">
+            <option value="auto">Automatic · local only</option>
+            <option value="local">Local Gemma + PARSeq</option>
+            <option value="hosted">Hosted Jev + PARSeq</option>
+          </select>
+          <p id="readerText"></p>
+          <div class="parallel" role="group" aria-label="Parallel processing" aria-describedby="parallelHelp">
+            <label
+              >Camera limit
+              <select id="workers">
+                <option value="0">Auto</option>
+                <option>1</option>
+                <option>2</option>
+                <option>3</option>
+              </select>
+            </label>
+            <label
+              >Parallel jobs
+              <select id="jobs">
+                <option value="0">Auto</option>
+              </select>
+            </label>
+            <label
+              >Parallel analysis
+              <select id="parallel_analysis">
+                <option value="auto">Auto</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <p id="parallelHelp">
+              Each job handles one match. Parallel analysis adds one CPU worker per job.
+            </p>
+          </div>
+          <div id="notices" aria-live="polite"></div>
+          <details id="credentials">
+            <summary>Credentials</summary>
+            <p>
+              Stored in a private local file. Leave a field blank to keep its key. Shell variables take
+              priority.
+            </p>
+            <form id="keys" autocomplete="off">
+              <label for="TBA_API_KEY"
+                >The Blue Alliance
+                <a href="https://www.thebluealliance.com/account" target="_blank" rel="noreferrer"
+                  >Get key</a
+                ></label
+              >
+              <input type="password" id="TBA_API_KEY" maxlength="4096" autocomplete="new-password" />
+              <label for="HF_TOKEN"
+                >Hugging Face
+                <a href="https://huggingface.co/facebook/sam3" target="_blank" rel="noreferrer"
+                  >SAM 3 access</a
+                >
+                ·
+                <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer"
+                  >Get token</a
+                ></label
+              >
+              <input type="password" id="HF_TOKEN" maxlength="4096" autocomplete="new-password" />
+              <label for="JEV_TYPESAFE_API_TOKEN">Hosted Jev token · optional</label>
+              <input
+                type="password"
+                id="JEV_TYPESAFE_API_TOKEN"
+                maxlength="4096"
+                autocomplete="new-password"
+              />
+            </form>
+          </details>
+          <details>
+            <summary>Advanced settings</summary>
+            <div class="advanced">
+              <label>Scorer port<input id="port" type="number" min="1024" max="65535" /></label>
+              <label>Chunk frames<input id="chunk" type="number" min="16" max="2000" /></label>
+              <label
+                >Frame loaders<input
+                  id="frame_workers"
+                  type="number"
+                  min="0"
+                  max="64"
+                  aria-describedby="loaderNote"
+              /></label>
+            </div>
+            <p id="loaderNote">Use 0 for automatic frame loading, or enter a worker count from 1 to 64.</p>
+            <p id="tunnel" hidden></p>
+            <p>These variables apply to the next launch. Credentials are hidden.</p>
+            <pre id="environment"></pre>
+            <button id="reset" class="quiet">Restore defaults</button>
+          </details>
+        </article>
+        <div id="report">
+          <p id="task" role="status"></p>
+          <div id="tuning" hidden>
+            <p id="tuningInfo"></p>
+            <button id="apply" hidden>Apply tuning</button>
+            <button id="clear" class="quiet" hidden>Clear tuning</button>
+          </div>
+          <details id="results" hidden>
+            <summary>Check results</summary>
+            <div id="checks"></div>
+          </details>
+        </div>
+      </section>
+      <footer>
+        <div aria-live="polite">
+          <strong id="status">Connecting…</strong>
+          <p id="message"></p>
+        </div>
+        <div class="buttons">
+          <button id="save" class="quiet" disabled>Save</button>
+          <a id="open" href="/" target="_blank" rel="noreferrer" hidden>Open Parallax</a>
+          <button id="launch" disabled>Launch Parallax</button>
+        </div>
+      </footer>
+    </main>
+    <dialog id="confirm">
+      <h2 id="title"></h2>
+      <p id="prompt"></p>
+      <form method="dialog">
+        <button value="cancel" class="quiet">Cancel</button><button value="yes" id="yes">Continue</button>
+      </form>
+    </dialog>
+  </body>
+</html>

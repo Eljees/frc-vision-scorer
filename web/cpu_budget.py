@@ -74,9 +74,11 @@ def _budget() -> tuple[int, int | None, int]:
     return aff, quota, max(1, eff)
 
 
-def effective_cpu_count() -> int:
+def effective_cpu_count(*, refresh: bool = False) -> int:
     """CPUs this process can really use: min(sched affinity, cgroup quota),
-    never < 1. Cached for the process lifetime."""
+    never < 1. A launcher rescan can refresh the cached quota."""
+    if refresh:
+        _budget.cache_clear()
     return _budget()[2]
 
 

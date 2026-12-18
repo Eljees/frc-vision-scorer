@@ -160,3 +160,9 @@ class TestVlmModelsDefaultReader:
         monkeypatch.setenv("TEAM_READER", "jev")
         job_config.set_runtime_override("team_reader", "clef")
         assert client.get("/api/vlm_models").json()["default_reader"] == "clef"
+
+
+def test_api_reports_project_version(client):
+    from web.version import VERSION
+
+    assert client.app.version == VERSION

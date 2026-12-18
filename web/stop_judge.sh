@@ -19,6 +19,9 @@ if [ -f "$PIDF" ]; then
   rm -f "$PIDF"
 fi
 
+# A launcher with a private PID file owns only its own judge.
+if [ -n "${FRC_JUDGE_PID:-}" ]; then exit 0; fi
+
 # Clean up any stray server process started without a pid file.
 pkill -f "web\.frc_judge\.server" 2>/dev/null || true
 exit 0

@@ -1,0 +1,15 @@
+#!/bin/sh
+# The launcher also works before the inference environment exists.
+set -eu
+cd "$(dirname "$0")"
+export PATH="$HOME/.local/bin:$HOME/.deno/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+for python in .venv/bin/python python3; do
+    if "$python" -c 'import dotenv, sys; assert sys.version_info >= (3, 11)' 2>/dev/null; then
+        exec "$python" -m launcher "$@"
+    fi
+done
+if command -v uv >/dev/null; then
+    exec uv run --no-project --python 3.12 --with python-dotenv==1.2.2 python -m launcher "$@"
+fi
+echo "Install uv or Python 3.11+ with python-dotenv to run the launcher." >&2
+exit 1

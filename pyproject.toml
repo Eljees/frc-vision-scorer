@@ -1,6 +1,6 @@
 [project]
 name = "frc-vision-scorer"
-version = "0.1.0"
+version = "2026.1.0.0"
 description = "Automated FRC vision scouting from broadcast match video: field-coordinate robot tracking + VLM bumper-number identity"
 readme = "README.md"
 license = { text = "AGPL-3.0-only" }

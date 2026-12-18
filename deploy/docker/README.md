@@ -1,8 +1,13 @@
-# Parallax on DGX Spark with Docker
+# Parallax in Docker on NVIDIA Linux
 
-Run these commands on the Spark from the [cloned repository](../../README.md#get-the-code).
+Docker is one launch method for NVIDIA x86_64 hosts and DGX Spark. For a native setup, see
+the [launcher guide](../../launcher/README.md#native-or-docker).
+
+Run these commands on the GPU host from the [cloned repository](../../README.md#get-the-code).
 Use a dedicated checkout because the container can read and write that directory,
-including its `.env`, database and match videos. No host Python installation is needed.
+including its `.env`, database and match videos. The direct Compose commands below require no host Python installation.
+The [SSH launcher](../../launcher/README.md#ssh-and-headless-machines) also supports Docker.
+Choose Docker in the UI or run `./parallax setup --runtime docker`.
 
 The image uses [NVIDIA PyTorch 25.12](https://docs.nvidia.com/deeplearning/frameworks/pytorch-release-notes/rel-25-12.html)
 with CUDA 13.1 and the host's native architecture. It keeps NVIDIA's torch,
@@ -39,11 +44,12 @@ docker compose up
 The check tests CUDA and torchvision, checks for missing Git LFS weights,
 tracks two synthetic frames with SAM 3 and runs the readers on synthetic
 images. It downloads the SAM 3 and Gemma weights on first use. Look for
-`PARSeq digit reader passed.` and `Local Gemma FRC Judge passed.`
-It makes no TBA or hosted Jev calls.
+`pass` results for SAM 3, PARSeq and, when selected, local Gemma.
+It makes no TBA or hosted Jev calls. Use `./parallax doctor --runtime docker --models --json`
+for a structured [launcher report](../../launcher/README.md#installation-and-diagnostics).
 
-Open [Parallax](http://localhost:8004) on the Spark. For a remote Spark,
-run `ssh -N -L 8004:localhost:8004 user@spark-host` from your computer and
+Open [Parallax](http://localhost:8004) on the GPU host. For a remote host,
+run `ssh -N -L 8004:localhost:8004 user@gpu-host` from your computer and
 open the same URL there. The port is bound to loopback. Stop with
 `docker compose down`. The checkout holds the database and results, and
 `~/.cache/parallax` holds the container's home directory across rebuilds.

@@ -9,9 +9,9 @@ scouting data: auto paths, heatmaps, cycle counts, defense time and more. No
 human scouters, no cameras or equipment at the event, and no per-event
 training.
 
-**Getting started** · [Compatibility chart](#compatibility-chart) ·
+**Getting started** · [Desktop launcher](#desktop-launcher) · [Compatibility chart](#compatibility-chart) ·
 [Minimum specs](#minimum-specs) · [Install](#install) ·
-[DGX Spark and Docker](#nvidia-docker) · [Cloud GPUs](#running-in-the-cloud)
+[SSH setup](launcher/README.md#ssh-and-headless-machines) · [NVIDIA Docker](#nvidia-docker) · [Cloud GPUs](#running-in-the-cloud)
 
 Built by FRC Team 2102 (Team Paradox) during the 2026 REBUILT season. It's a
 work in progress. Tracking and identity are the best-tested parts. Treat
@@ -37,7 +37,8 @@ individual scoring estimates as experimental.
 - [Compatibility chart](#compatibility-chart) and [minimum specs](#minimum-specs)
 - [Install](#install)
   - [Code and keys](#get-the-code)
-  - [NVIDIA Docker and DGX Spark](#nvidia-docker)
+  - [DGX Spark](launcher/README.md#native-or-docker)
+  - [NVIDIA Docker](#nvidia-docker)
   - [Native Linux and macOS](#native-installs)
 - [Model Weights](#model-weights)
 - [Running Locally](#running-locally)
@@ -242,7 +243,7 @@ gives the reader configuration to use when you follow [Install](#install).
 | Google Colab, NVIDIA L4 | Team tested | Four matches run sequentially | [Native NVIDIA](#nvidia-linux) in a GPU runtime, one match at a time |
 | Apple Silicon, M5 Pro (24 GB unified), macOS 14+ | Team tested | Full match on Metal with hosted Jev | [Mac](#apple-silicon-macs), PARSeq and hosted Jev |
 | Linux x86_64, AMD RX 7900 XTX (24 GB) | Community confirmed by Team 4481 | Full match on ROCm 7.1 with Jev reads off. Local Gemma unverified. | [AMD](#amd-gpus-rocm), opt into hosted Jev for judge calls |
-| DGX Spark, GB10 (Linux ARM64) | Expected | ARM64 dependencies resolve. A community member reported partial startup with a tracking fallback. | [Docker](#nvidia-docker), local Gemma. Run the GPU check first. |
+| DGX Spark, GB10 (Linux ARM64) | Expected | ARM64 dependencies resolve. A community member reported partial startup with a tracking fallback. | [Native ARM64](launcher/README.md#native-or-docker) or [Docker](#nvidia-docker), local Gemma. Run the GPU check first. |
 | Other NVIDIA CUDA GPUs, e.g. RTX 4090, A40, A100 and H100 | Expected with sufficient memory | Same CUDA path as the tested Linux systems | [Native NVIDIA](#nvidia-linux) or [cloud](#running-in-the-cloud) |
 | Other Apple Silicon Macs or ROCm-compatible RDNA3 cards | Expected with sufficient memory | No full-match result for these models | [Mac](#apple-silicon-macs) or [AMD](#amd-gpus-rocm), hosted Jev |
 
@@ -308,6 +309,36 @@ Run the remaining commands from this directory. If the detector or reader
 weights listed under [Model Weights](#model-weights) are a few hundred bytes,
 they are LFS pointers. Run `git lfs pull` before starting a job.
 
+### Desktop launcher
+
+After cloning, install `uv` and run `./parallax` from the project root.
+On a desktop, use `./parallax install-desktop` for an optional shortcut.
+[Over SSH or on headless Linux](launcher/README.md#ssh-and-headless-machines),
+`./parallax` opens a local web server and prints a private browser link
+and SSH tunnel instructions. The launcher defaults to port 8003 and the
+scorer to 8004.
+
+Choose the hardware profile and [launch method](launcher/README.md#native-or-docker)
+independently. Native is the default. NVIDIA Linux hosts, including DGX Spark,
+can also use Docker. Install the [native system tools](#native-installs) or
+[prepare Docker](#nvidia-docker) for your chosen method.
+The launcher installs dependencies, checks GPU access and shares preferences
+with the CLI. Select **Launch Parallax**, then **Open Parallax**. Hosted Jev
+requires explicit selection. See the [launcher guide](launcher/README.md) for
+setup, profiles and credential storage.
+
+**Camera limit**, **Parallel jobs** and **Parallel analysis** each show their
+[automatic recommendation](launcher/README.md#parallel-processing). The 48 GB
+and 80 GB NVIDIA profiles can overlap two matches on hosts with enough CPU
+and memory. Use `./parallax config` to inspect the resolved settings or
+`./parallax setup --jobs 1 --parallel-analysis on` to save an override.
+
+Preview dependencies with `./parallax install --dry-run`. After installation,
+use `./parallax doctor --models` to [test local inference](launcher/README.md#installation-and-diagnostics).
+Run `./parallax benchmark` on an idle system to compare frame loading and HUD
+drawing settings. [Apply tuning](launcher/README.md#benchmark-and-tuning)
+in the launcher or run `./parallax benchmark --apply` to save the result.
+
 ### Choose the reader and set the keys
 
 Edit `.env` in the repository root. Keep this file private.
@@ -340,8 +371,7 @@ to the paid service if the local model fails. Restart after changing `.env`.
 
 ### NVIDIA Docker
 
-Use this path for **DGX Spark** or an NVIDIA Linux host with Docker GPU
-support. It uses NVIDIA's native ARM64 or x86_64 PyTorch image with CUDA 13.1.
+Docker is optional on NVIDIA Linux hosts with container GPU support. It uses NVIDIA's native ARM64 or x86_64 PyTorch image with CUDA 13.1.
 Skip the native Python installation. See the [Docker guide](deploy/docker/README.md)
 for driver checks, file ownership and cache mounts.
 
@@ -382,8 +412,9 @@ brew install ffmpeg tesseract deno uv
 
 #### NVIDIA Linux
 
-Use a driver compatible with CUDA 12.8. Check that `nvidia-smi` lists the
-GPU. These commands target x86_64 Linux.
+For DGX Spark, use the [native ARM64 launcher instructions](launcher/README.md#native-or-docker).
+The following manual commands target x86_64 Linux with a CUDA 12.8 compatible driver.
+Check that `nvidia-smi` lists the GPU.
 
 ```bash
 uv venv --python 3.12 .venv
@@ -538,7 +569,7 @@ FRC_HOST=127.0.0.1 web/start_all.sh
 Open [localhost:8004](http://localhost:8004). Use `web/stop_all.sh` to stop
 the app and its local readers. For foreground logs use
 `FRC_HOST=127.0.0.1 .venv/bin/python web/app.py` instead of the start script.
-Docker users should use the [Compose commands](#nvidia-docker).
+For Docker, use the launcher with `--runtime docker` or the [Compose commands](#nvidia-docker).
 
 | What | Where |
 |---|---|
@@ -650,7 +681,9 @@ before the next begins. The radar reuses the heatmap while its density
 grid stays unchanged. Moving pieces, contours, trails and labels still
 update every frame.
 
-This option is independent of parallel camera tracking and defaults to off.
+This option is independent of parallel camera tracking. It defaults to off
+when starting the scorer directly. The [launcher](launcher/README.md#parallel-processing)
+can enable it automatically on larger NVIDIA systems.
 To enable both from the command line, run
 
 ```bash
@@ -766,6 +799,8 @@ per-job override. The full list with defaults and notes is in
 ## Project Structure
 
 ```
+parallax                CLI and desktop entry point
+launcher/               hardware profiles, shared launch configuration and desktop UI
 web/                    FastAPI app, job runner and UI (/, /calibrate, /scouting)
   app.py                API and pipeline orchestration
   job_config.py         every pipeline knob, with defaults
@@ -784,6 +819,14 @@ docs/                   design notes
   blog/                 the write-up, its images and chart sources
 tests/                  pytest suite
 ```
+
+## Release numbering
+
+Parallax uses `YEAR.MAJOR.MINOR.PATCH` starting with **2026.1.0.0**.
+The first release of a new year starts at `YEAR.1.0.0`. Within the year, increment
+the major number for breaking changes, minor for compatible features and patch
+for fixes. Reset subsequent fields to zero. The [project version](pyproject.toml)
+feeds the CLI, launcher and FastAPI metadata.
 
 ## Tests
 
